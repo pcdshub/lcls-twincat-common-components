@@ -1,0 +1,17 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="E_PneumaticCommandMode" Id="{a4f2f714-a8ff-455b-8c7d-31a2774c023d}">
+    <Declaration><![CDATA[(* How FB_PneumaticCore arbitrates the insert and retract commands. *)
+{attribute 'qualified_only'}
+{attribute 'strict'}
+TYPE E_PneumaticCommandMode :
+(
+    // Both set clears both, and an output still on from the last scan clears the opposite command (legacy actuator)
+    CANCEL_BOTH := 0,
+    // A rising command clears the other one, insert first; both still set clears both (FB_MPA)
+    LATEST_WINS := 1
+);
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>
