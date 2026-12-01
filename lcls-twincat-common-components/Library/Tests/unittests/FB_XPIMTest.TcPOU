@@ -59,7 +59,9 @@ VAR
         bFileReaderBusy       := bFileReaderBusy,
         bFileReaderError      := bFileReaderError,
         stEl6In               := stEl6In,
-        stEl6Out              := stEl6Out
+        stEl6Out              := stEl6Out,
+        iZoomStage            := fbZoom,
+        iFocusStage           := fbFocus
     );
 
     (* Per-install PMPS-side state config (caller-owned). Mirrors what
@@ -155,6 +157,7 @@ fbFocus();
 fbXPIM();
 
 TestStateMove();
+TestLens();
 
 bFileReaderBusy  := FALSE;
 bFileReaderError := FALSE;]]></ST>
@@ -222,6 +225,103 @@ ELSIF tonTimer.Q THEN
                 CONCAT('TestXPIMStateMove: timed out at step ', TO_STRING(nTestStep)),
                 CONCAT(', eEnumGet=', TO_STRING(TO_UDINT(fbXPIM.eEnumGet)))),
             CONCAT(', fActPos=', TO_STRING(fObserved))));
+    TEST_FINISHED();
+END_IF
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="TestLens" Id="{3e3f82dc-435b-41f7-bf45-09fb463b1d7b}">
+      <Declaration><![CDATA[(*
+    Lens settings that FB_XPIM drives on the caller's zoom and focus stages.
+    Step 0 makes the edits an operator could make (home mode NONE, home
+    position 5), closes the normally-open zoom forward switch and sets the zoom
+    home input, as a linked home switch would. Step 1 expects the device to
+    restore LOW_LIMIT and 0, the zoom stage to report its forward limit hit and
+    the home input to stay set. Step 2 opens the switch and locks the focus; it
+    expects the zoom forward limit clear and no error on the focus stage, then
+    requests a focus move. Step 3 expects the move refused with MOVE_LOCKED and
+    'Focus lens is locked!'. 30 s watchdog.
+*)
+METHOD TestLens
+VAR_INST
+    tonTimer  : TON;
+    nTestStep : INT := 0;
+END_VAR
+VAR
+    stZoomStatus  : REFERENCE TO ST_MotionStatus;
+    stFocusStatus : REFERENCE TO ST_MotionStatus;
+    stZoomCmd     : REFERENCE TO ST_MotionCommand;
+    eZoomHomeMode : E_EpicsHomeCmd;
+    sFocusMessage : STRING;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('TestXPIMLens');
+
+tonTimer(
+    IN := TRUE,
+    PT := T#30S
+);
+stZoomStatus  REF= fbZoom.MotionStatus;
+stFocusStatus REF= fbFocus.MotionStatus;
+stZoomCmd     REF= fbZoom.MotionCmd;
+eZoomHomeMode := fbZoom.HomeMode;
+
+CASE nTestStep OF
+    0:
+        fbZoom.HomeMode         := E_EpicsHomeCmd.NONE;
+        stZoomCmd.fHomePosition := 5;
+        fbXPIM.bZoomEndFwd      := TRUE;
+        fbZoom.HomeLimit        := TRUE;
+        nTestStep := 1;
+    1:
+        IF eZoomHomeMode = E_EpicsHomeCmd.LOW_LIMIT
+           AND stZoomCmd.fHomePosition = 0
+           AND NOT stZoomStatus.bForwardEnabled
+           AND stZoomStatus.bBackwardEnabled THEN
+            AssertTrue(
+                Condition := fbZoom.HomeLimit,
+                Message   := 'TestXPIMLens: a linked lens home switch passes through'
+            );
+            fbZoom.HomeLimit   := FALSE;
+            fbXPIM.bZoomEndFwd := FALSE;
+            fbXPIM.bFocusLock  := TRUE;
+            nTestStep := 2;
+        END_IF
+    2:
+        IF stZoomStatus.bForwardEnabled
+           AND stFocusStatus.bStageReady
+           AND NOT stFocusStatus.bError THEN
+            fbFocus.AbsoluteMove(
+                Position     := 1.0,
+                Velocity     := 1.0,
+                Acceleration := 10.0,
+                Deceleration := 10.0
+            );
+            nTestStep := 3;
+        END_IF
+    3:
+        sFocusMessage := stFocusStatus.sErrorMessage;
+        IF stFocusStatus.bError
+           AND stFocusStatus.nErrorId = TO_UDINT(E_LCLSMotionError.MOVE_LOCKED) THEN
+            AssertEquals_STRING(
+                Expected := 'Focus lens is locked!',
+                Actual   := sFocusMessage,
+                Message  := 'TestXPIMLens: the refused move shows the lens lock message'
+            );
+            fbXPIM.bFocusLock := FALSE;
+            fbFocus.Reset();
+            nTestStep := 4;
+        END_IF
+END_CASE
+
+IF nTestStep = 4 THEN
+    TEST_FINISHED();
+ELSIF tonTimer.Q THEN
+    AssertTrue(
+        Condition := FALSE,
+        Message   := CONCAT('TestXPIMLens: timed out at step ', TO_STRING(nTestStep))
+    );
     TEST_FINISHED();
 END_IF
 ]]></ST>
