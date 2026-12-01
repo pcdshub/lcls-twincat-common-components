@@ -15,7 +15,7 @@ VAR_GLOBAL
     bBridgeConfirmedBad : BOOL := FALSE;
     fbStandardPMPSDB    : FB_Standard_PMPSDB(
         sPlcName   := 'plc-cc-motion',
-        sDirectory := 'C:\TwinCAT\pmpsdb\',
+        sDirectory := '/home/ecs-user/pmpsdb/',
         io_fbFFHWO := fbFastFaultOutput1
     );
 END_VAR
