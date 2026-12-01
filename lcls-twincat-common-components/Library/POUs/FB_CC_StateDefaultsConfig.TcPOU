@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_CC_StateDefaultsConfig" Id="{3a7c5e21-8d4f-4b62-9c13-1f0e2a5b4c32}" SpecialFunc="None">
     <Declaration><![CDATA[(*
@@ -52,12 +52,7 @@ END_VAR
       <ST><![CDATA[]]></ST>
     </Implementation>
     <Method Name="CallAfterInit" Id="{3a7c5e21-8d4f-4b62-9c13-1f0e2a5b4c34}">
-      <Declaration><![CDATA[(* Re-binds the inner FB_StateSetup's REFs after FB_Init (defensive),
-   then performs a one-shot write of the slot: shared baseline
-   (including fDelta) from stDefault, then the per-state sName /
-   fPosition overlay. No sPmpsState. Auto-fired by the runtime after
-   FB_Init. *)
-{attribute 'call_after_init'}
+      <Declaration><![CDATA[{attribute 'call_after_init'}
 METHOD CallAfterInit
 VAR_INPUT
 END_VAR]]></Declaration>
@@ -82,9 +77,7 @@ END_IF]]></ST>
       </Implementation>
     </Method>
     <Method Name="FB_Init" Id="{3a7c5e21-8d4f-4b62-9c13-1f0e2a5b4c33}">
-      <Declaration><![CDATA[(* Stores the slot reference, the device-common stDefault template
-   REF, plus the per-state sName / fPosition at instantiation. *)
-METHOD FB_Init : BOOL
+      <Declaration><![CDATA[METHOD FB_Init : BOOL
 VAR_INPUT
     bInitRetains    : BOOL;
     bInCopyCode     : BOOL;

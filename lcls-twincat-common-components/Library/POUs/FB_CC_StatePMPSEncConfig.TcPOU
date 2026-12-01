@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_CC_StatePMPSEncConfig" Id="{8a2c4e61-7f91-4b3d-ae05-2c6d9f1b3e74}" SpecialFunc="None">
     <Declaration><![CDATA[(*
@@ -18,7 +18,10 @@
 
     One-shot write in CallAfterInit: copies bMoveOk/bValid/bUseRawCounts/
     bLocked from stDefault, then sets nEncoderCount and sPmpsState. sName
-    and fDelta stay with FB_CC_InternalStateConfig on the device FB side.
+    stays with FB_CC_InternalStateConfig on the device FB side. A non-zero
+    stDefault.fDelta is the program's tolerance and is written here, as in
+    FB_CC_StatePMPSConfig; a zero one keeps the device default. Give each
+    state its own stDefault when the tolerances differ (tmo MR4K4, MR5K4).
     Body is empty, so online-view edits to the slot persist.
 *)
 {attribute 'call_after_init'}
@@ -43,10 +46,7 @@ END_VAR
       <ST><![CDATA[]]></ST>
     </Implementation>
     <Method Name="CallAfterInit" Id="{8a2c4e61-7f91-4b3d-ae05-2c6d9f1b3e76}">
-      <Declaration><![CDATA[(* One-shot write: stDefault baseline, then nEncoderCount/sPmpsState
-   overlay. Leaves fPosition alone - FB_PositionStateInternalND
-   recomputes it from nEncoderCount every cycle. *)
-{attribute 'call_after_init'}
+      <Declaration><![CDATA[{attribute 'call_after_init'}
 METHOD CallAfterInit
 VAR_INPUT
 END_VAR]]></Declaration>
@@ -62,6 +62,10 @@ IF __ISVALIDREF(THIS^.stPositionState) AND __ISVALIDREF(THIS^.stDefault) THEN
     THIS^.stPositionState.bValid        := THIS^.stDefault.bValid;
     THIS^.stPositionState.bUseRawCounts := THIS^.stDefault.bUseRawCounts;
     THIS^.stPositionState.bLocked       := THIS^.stDefault.bLocked;
+    // A zero template tolerance leaves the device default in place.
+    IF THIS^.stDefault.fDelta <> 0 THEN
+        THIS^.stPositionState.fDelta := THIS^.stDefault.fDelta;
+    END_IF
 
     THIS^.stPositionState.nEncoderCount     := THIS^.nEncoderCount;
     THIS^.stPositionState.stPMPS.sPmpsState := THIS^.sPmpsState;
@@ -69,9 +73,7 @@ END_IF]]></ST>
       </Implementation>
     </Method>
     <Method Name="FB_Init" Id="{8a2c4e61-7f91-4b3d-ae05-2c6d9f1b3e75}">
-      <Declaration><![CDATA[(* Stores the slot reference, the stDefault template ref, and the
-   per-install nEncoderCount/sPmpsState. *)
-METHOD FB_Init : BOOL
+      <Declaration><![CDATA[METHOD FB_Init : BOOL
 VAR_INPUT
     bInitRetains    : BOOL;
     bInCopyCode     : BOOL;

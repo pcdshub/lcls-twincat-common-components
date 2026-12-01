@@ -1,0 +1,115 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_CC_InternalStateConfigTest" Id="{ecd6b609-dd42-4f2f-85fe-005d60c82916}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Tests of FB_CC_InternalStateConfig: it writes the device default name and
+   tolerance only into slot fields that are still unset. *)
+{attribute 'analysis' := '-33'}
+FUNCTION_BLOCK FB_CC_InternalStateConfigTest EXTENDS FB_TestSuite
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[GivenUnsetSlotThenDefaultsAreWritten();
+GivenIntegratorValuesThenTheyAreKept();
+GivenOnlyNameSetThenToleranceIsFilled();]]></ST>
+    </Implementation>
+    <Method Name="GivenUnsetSlotThenDefaultsAreWritten" Id="{1a06371e-2dfd-4711-87fa-cf3f4e5f6cb0}">
+      <Declaration><![CDATA[(* A default slot (name 'Invalid', zero tolerance) takes the device defaults. *)
+METHOD PRIVATE GivenUnsetSlotThenDefaultsAreWritten
+VAR
+    stSlot : ST_PositionState;
+    fbConfig : FB_CC_InternalStateConfig(
+        stPositionState := stSlot,
+        sName := 'TARGET1',
+        fDelta := 2
+    );
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbConfig.CallAfterInit(
+    stPositionState := stSlot
+);
+AssertEquals_STRING(
+    Expected := 'TARGET1',
+    Actual := stSlot.sName,
+    Message := 'An unset name must take the default'
+);
+AssertEquals_LREAL(
+    Expected := 2,
+    Actual := stSlot.fDelta,
+    Delta := 1E-9,
+    Message := 'An unset tolerance must take the default'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenIntegratorValuesThenTheyAreKept" Id="{483fee39-6c04-44c5-8ad1-25a118e01f19}">
+      <Declaration><![CDATA[(* A name and a tolerance already in the slot (kfe-rix delta 7, a tmo display name) are kept, as the legacy defaults did. *)
+METHOD PRIVATE GivenIntegratorValuesThenTheyAreKept
+VAR
+    stSlot : ST_PositionState := (
+        sName := 'clear_YAG',
+        fDelta := 7
+    );
+    fbConfig : FB_CC_InternalStateConfig(
+        stPositionState := stSlot,
+        sName := 'TARGET1',
+        fDelta := 2
+    );
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbConfig.CallAfterInit(
+    stPositionState := stSlot
+);
+AssertEquals_STRING(
+    Expected := 'clear_YAG',
+    Actual := stSlot.sName,
+    Message := 'A name set by the integrator must be kept'
+);
+AssertEquals_LREAL(
+    Expected := 7,
+    Actual := stSlot.fDelta,
+    Delta := 1E-9,
+    Message := 'A tolerance set by the integrator must be kept'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenOnlyNameSetThenToleranceIsFilled" Id="{3ec30cc2-ef52-486d-8b61-4bc9723bc65d}">
+      <Declaration><![CDATA[(* Each field is filled on its own: a set name stays while a zero tolerance takes the default. *)
+METHOD PRIVATE GivenOnlyNameSetThenToleranceIsFilled
+VAR
+    stSlot : ST_PositionState := (
+        sName := 'YAG'
+    );
+    fbConfig : FB_CC_InternalStateConfig(
+        stPositionState := stSlot,
+        sName := 'TARGET1',
+        fDelta := 2
+    );
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbConfig.CallAfterInit(
+    stPositionState := stSlot
+);
+AssertEquals_STRING(
+    Expected := 'YAG',
+    Actual := stSlot.sName,
+    Message := 'The set name must be kept'
+);
+AssertEquals_LREAL(
+    Expected := 2,
+    Actual := stSlot.fDelta,
+    Delta := 1E-9,
+    Message := 'The unset tolerance must take the default'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
