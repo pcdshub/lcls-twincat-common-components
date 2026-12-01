@@ -1,0 +1,50 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_SLITS_OFFSET" Id="{f9d2b432-4603-40e6-8561-b8d4c9e8f0f6}" SpecialFunc="None">
+    <Declaration><![CDATA[(* FB_SLITS with fixed aperture and center offsets between the EPICS
+   coordinates and the blade coordinates, as in the tmo-optics SL2K4 copy of
+   FB_SLITS. Targets subtract the offsets and readbacks add them. Request
+   handling, motion, FB_Init and CallAfterInit come from FB_SLITS. Only
+   instances of this type apply offsets. The SL2K4 copy defaults bMoveOk to
+   TRUE and its program never writes it; the program that uses this type has to
+   write bMoveOk, which defaults to FALSE here.
+*)
+{attribute 'analysis' := '-33'}
+{attribute 'call_after_init'}
+FUNCTION_BLOCK FB_SLITS_OFFSET EXTENDS FB_SLITS
+VAR
+    (* Values of the SL2K4 copy. No PVs. *)
+    rApertureOffsetX : REAL := 5;
+    rApertureOffsetY : REAL := 5;
+    rCenterOffsetX   : REAL := -1;
+    rCenterOffsetY   : REAL := -1;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[SUPER^();
+]]></ST>
+    </Implementation>
+    <Method Name="M_CalculatePositions" Id="{8e015dc2-d448-48ae-9e7d-00e7afbb40d6}">
+      <Declaration><![CDATA[(* Runs the base calculation, then moves its targets and readbacks by the
+   offsets. The FB_SLITS body calls this before M_Motion, so the movers see only
+   the corrected targets.
+*)
+METHOD M_CalculatePositions
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[SUPER^.M_CalculatePositions();
+
+fPosTopBlade    := fPosTopBlade    - rApertureOffsetY / 2 - rCenterOffsetY;
+fPosBottomBlade := fPosBottomBlade + rApertureOffsetY / 2 - rCenterOffsetY;
+fPosNorthBlade  := fPosNorthBlade  - rApertureOffsetX / 2 - rCenterOffsetX;
+fPosSouthBlade  := fPosSouthBlade  + rApertureOffsetX / 2 - rCenterOffsetX;
+
+rActApertureSizeX := rActApertureSizeX + rApertureOffsetX;
+rActApertureSizeY := rActApertureSizeY + rApertureOffsetY;
+rActCenterX       := rActCenterX + rCenterOffsetX;
+rActCenterY       := rActCenterY + rCenterOffsetY;
+]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
