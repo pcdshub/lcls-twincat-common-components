@@ -35,6 +35,15 @@ VAR
        here they stay FALSE so the DB read proceeds. *)
     bFileReaderBusy  : BOOL;
     bFileReaderError : BOOL;
+    // Power meter and YAG temperature sensor, passed to fbPPM.
+    fbPowerMeter : FB_DevPowerMeter(
+        fbFFHWO       := fbFFHWO,
+        fResponsivity := 0.05,
+        iTermBits     := 15,
+        fTermMax      := 10000,
+        fTermMin      := 0
+    );
+    fbYagTempSensor : FB_DevTempSensor(fbFFHWO := fbFFHWO);
 
     fbPPM : FB_PPM(
         aiMotionStage         := aiMotionStage,
@@ -47,7 +56,9 @@ VAR
         bEnablePositionLimits := TRUE,
         bReadDBNow            := TRUE,
         bFileReaderBusy       := bFileReaderBusy,
-        bFileReaderError      := bFileReaderError
+        bFileReaderError      := bFileReaderError,
+        iPowerMeter           := fbPowerMeter,
+        iYagTempSensor        := fbYagTempSensor
     );
 
     (* Per-install PMPS-side state config (caller-owned). Mirrors what
@@ -97,11 +108,11 @@ VAR_INPUT
 END_VAR]]></Declaration>
       <Implementation>
         <ST><![CDATA[AssertFalse(
-    fbPPM.fbYagTempSensor.FFO.i_xOK,
+    fbYagTempSensor.FFO.i_xOK,
     CONCAT('PPM yag temp sensor expected fault: ', Message)
 );
 AssertFalse(
-    fbPPM.fbPowerMeter.fbTempSensor.FFO.i_xOK,
+    fbPowerMeter.fbTempSensor.FFO.i_xOK,
     CONCAT('PPM pm temp sensor expected fault: ', Message)
 );]]></ST>
       </Implementation>
@@ -113,11 +124,11 @@ VAR_INPUT
 END_VAR]]></Declaration>
       <Implementation>
         <ST><![CDATA[AssertTrue(
-    fbPPM.fbYagTempSensor.FFO.i_xOK,
+    fbYagTempSensor.FFO.i_xOK,
     CONCAT('PPM yag temp sensor expected ok: ', Message)
 );
 AssertTrue(
-    fbPPM.fbPowerMeter.fbTempSensor.FFO.i_xOK,
+    fbPowerMeter.fbTempSensor.FFO.i_xOK,
     CONCAT('PPM pm temp sensor expected ok: ', Message)
 );]]></ST>
       </Implementation>
@@ -127,15 +138,15 @@ AssertTrue(
 VAR_INPUT
     iTempC : INT;
 END_VAR
-VAR
-    ptr : POINTER TO INT;
-END_VAR]]></Declaration>
+]]></Declaration>
       <Implementation>
-        <ST><![CDATA[ptr  := ADR(fbPPM.fbYagTempSensor.iRaw);
-ptr^ := iTempC * 10;
+        <ST><![CDATA[fbYagTempSensor.SetRawCounts(
+    Counts := iTempC * 10
+);
 
-ptr  := ADR(fbPPM.fbPowerMeter.fbTempSensor.iRaw);
-ptr^ := iTempC * 10;]]></ST>
+fbPowerMeter.fbTempSensor.SetRawCounts(
+    Counts := iTempC * 10
+);]]></ST>
       </Implementation>
     </Method>
     <Method Name="TestStateMove" Id="{6d196413-6cf3-4cc4-b625-5ae4ecbdc9a3}">

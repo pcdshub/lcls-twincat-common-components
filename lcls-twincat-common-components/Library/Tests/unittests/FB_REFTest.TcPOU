@@ -11,7 +11,7 @@
 {attribute 'analysis' := '-33'}
 FUNCTION_BLOCK FB_REFTest EXTENDS FB_TestSuite
 VAR
-    axRef    : ARRAY[1..MotionConstants.MAX_STATE_MOTORS] OF AXIS_REF;
+    axRef    : ARRAY[1..2] OF AXIS_REF;
     fbPDS    : LCLS_Tc_DevAbs.FB_PersistentDataStorage;
 
     fbMotorX : FB_MotionStageNC(AxisRef := axRef[1], iPersistentDataStorage := fbPDS, sName := 'X');
@@ -58,6 +58,8 @@ VAR
          sPmpsState      := 'TST:REF-IN')
     ];
 
+    fTermMax : LREAL := 200;
+
     fbREF : FB_REF(
         aiMotionStage    := aiMotionStage,
         astPositionState := astPositionState,
@@ -69,7 +71,8 @@ VAR
         bEnablePositionLimits := TRUE,
         bReadDBNow := FALSE,
         bFileReaderBusy       := bFileReaderBusy,
-        bFileReaderError      := bFileReaderError
+        bFileReaderError      := bFileReaderError,
+        fTermMax              := fTermMax
     );
 
     fbTestTimer : TON := (IN := TRUE, PT := T#60S);

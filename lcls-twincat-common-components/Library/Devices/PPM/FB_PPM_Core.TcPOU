@@ -1,0 +1,251 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_PPM_Core" Id="{b71c6ad1-cecc-4efa-993a-d01642cd6748}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Power and Profile Monitor (PPM) core, an abstract base by convention: thin
+   ND-framework state-mover wrapper that holds only references, interfaces, the
+   camera (CAM, the same in every PPM) and fbStates, then the auxiliary parts,
+   each an I_DeviceAux updated with the current state, its PMPS temperature
+   threshold and the Y axis state. The parts differ between installations (the
+   kfe and txi-hxr PPMs keep an older power meter and display-only sensors), so
+   the caller declares them, with their PVs, and passes them in: the power meter
+   and the YAG temperature sensor every PPM has through FB_Init (iPowerMeter and
+   iYagTempSensor), the flow meter, the flow switch or any other part through
+   AddAux. The state bridge
+   is here as REFERENCE TO UINT (eEnumSetRef and eEnumGetRef) and the body runs
+   on it, but the enum variables, the state storage, and the state names
+   belong to the derived type
+   (FB_PPM). The derived body calls SUPER^() to run this logic, so the FB
+   cannot carry no_explicit_call. State 1 is OUT.
+
+   A derived type supplies everything that depends on the state list:
+     - eEnumSet and eEnumGet, the device enum (UINT base, OUT = 1, then the
+       targets) with the MMS:STATE:SET and MMS:STATE:GET pytmc pragmas, so the
+       EPICS state menu comes from that enum;
+     - afbStateDefaults, one FB_CC_InternalStateConfig per state, which writes
+       the per-state sName and fDelta;
+     - an FB_Init that repeats the inputs below and binds eEnumSetRef and
+       eEnumGetRef to the enum variables, and a CallAfterInit that calls the
+       configurators. The base CallAfterInit runs on its own through the
+       call_after_init attribute.
+   FB_PPM is the library derived type (E_PPM_States).
+*)
+{attribute 'call_after_init'}
+FUNCTION_BLOCK FB_PPM_Core
+VAR
+    {attribute 'pytmc' := 'pv: CAM'}
+    fbGige : FB_PPM_Gige;
+
+    {attribute 'no_copy'}
+    aiMotionStage         : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS] OF I_MotionStage;
+    {attribute 'no_copy'}
+    astPositionState      : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS]
+                                            OF ARRAY[1..GeneralConstants.MAX_STATES] OF ST_PositionState;
+    {attribute 'no_copy'}
+    fbFFHWO               : REFERENCE TO FB_HardwareFFOutput;
+    {attribute 'no_copy'}
+    fbArbiter             : REFERENCE TO FB_Arbiter;
+    sDeviceName           : STRING;
+    sTransitionKey        : STRING;
+    bEnableMotion         : BOOL := TRUE;
+    bEnableBeamParams     : BOOL;
+    bEnablePositionLimits : BOOL;
+    bReadDBNow            : BOOL;
+    bFileReaderBusy       : REFERENCE TO BOOL;
+    bFileReaderError      : REFERENCE TO BOOL;
+    iPowerMeter : I_DeviceAux;
+    iYagTempSensor : I_DeviceAux;
+
+    // Optional auxiliary parts attached through AddAux, and the context they get.
+    fbAux        : FB_DeviceAuxSet;
+    stAuxContext : ST_DeviceAuxContext;
+
+    {attribute 'no_copy'}
+    eEnumSetRef           : REFERENCE TO UINT;
+    {attribute 'no_copy'}
+    eEnumGetRef           : REFERENCE TO UINT;
+
+    {attribute 'pytmc' := 'pv: MMS'}
+    fbStates : FB_PositionStatePMPSND(
+        aiMotionStage         := aiMotionStage,
+        astPositionState      := astPositionState,
+        nActiveMotorCount     := nStateMotorCount,
+        eEnumSet              := eEnumSetRef,
+        eEnumGet              := eEnumGetRef,
+        bEnableMotion         := bEnableMotion,
+        eMotionRequestPolicy  := E_MotionRequestPolicy.INTERRUPT,
+        bEnableBeamParams     := bEnableBeamParams,
+        bEnablePositionLimits := bEnablePositionLimits,
+        bReadDBNow            := bReadDBNow,
+        bFileReaderBusy       := bFileReaderBusy,
+        bFileReaderError      := bFileReaderError,
+        fbFFHWO               := fbFFHWO,
+        fbArbiter             := fbArbiter,
+        sDeviceName           := sDeviceName,
+        sTransitionKey        := sTransitionKey
+    );
+END_VAR
+VAR_OUTPUT
+    // The PMPS database lookup associated with the current position state.
+    stDbStateParams: ST_DbStateParams;
+END_VAR
+VAR CONSTANT
+    (* Number of motors the state mover drives. Every device here has one state
+       motor, in slot 1; the code around fbStates assumes it. *)
+    nStateMotorCount : UINT := 1;
+    (* PPM-wide default tolerance for state in-position detection. Derived
+       types pass it to their afbStateDefaults. *)
+    FDELTA_DEFAULT : LREAL := 2;
+    // State value of OUT in the PPM enum.
+    nOutState : UINT := 1;
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[IF NOT __ISVALIDREF(aiMotionStage)
+   OR NOT __ISVALIDREF(astPositionState)
+   OR NOT __ISVALIDREF(fbFFHWO)
+   OR NOT __ISVALIDREF(fbArbiter)
+   OR NOT __ISVALIDREF(eEnumSetRef)
+   OR NOT __ISVALIDREF(eEnumGetRef) THEN
+    RETURN;
+END_IF
+
+fbStates(
+    stDbStateParams => stDbStateParams
+);
+
+fbGige();
+// Hand the auxiliary parts this scan's state and threshold.
+stAuxContext.sDeviceName    := sDeviceName;
+stAuxContext.nState         := eEnumGetRef;
+stAuxContext.fTempThreshold := stDbStateParams.stReactiveParams.nTempSP;
+IF aiMotionStage[1] <> 0 THEN
+    stAuxContext.nAxisState := aiMotionStage[1].Axis.NcToPlc.AxisState;
+END_IF
+IF iPowerMeter <> 0 THEN
+    iPowerMeter.Update(
+        stContext := stAuxContext
+    );
+END_IF
+IF iYagTempSensor <> 0 THEN
+    iYagTempSensor.Update(
+        stContext := stAuxContext
+    );
+END_IF
+fbAux.UpdateAll(
+    stContext := stAuxContext
+);]]></ST>
+    </Implementation>
+    <Method Name="AddAux" Id="{2f27edac-e3f7-4462-bd1a-14cd06e4fa49}">
+      <Declaration><![CDATA[(* Attaches an optional auxiliary part (a flow meter, a flow switch, a part one
+   installation has) that the core updates every scan after the critical ones.
+   Call it once at start-up; adding the same part twice keeps one entry.
+   FALSE when the part is missing or the list (eight parts) is full. *)
+METHOD AddAux : BOOL
+VAR_INPUT
+    iAux : I_DeviceAux;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[AddAux := fbAux.Attach(
+    iAux := iAux
+);]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="CallAfterInit" Id="{81e5b97b-0964-47cc-aaa1-3f027902a674}">
+      <Declaration><![CDATA[{attribute 'call_after_init'}
+METHOD CallAfterInit
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^.CallAfterInitCore();
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="CallAfterInitCore" Id="{4e0ea728-d1ee-4c1b-adea-b033ea697f21}">
+      <Declaration><![CDATA[METHOD CallAfterInitCore
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF NOT __ISVALIDREF(aiMotionStage)
+   OR NOT __ISVALIDREF(astPositionState)
+   OR NOT __ISVALIDREF(eEnumSetRef)
+   OR NOT __ISVALIDREF(eEnumGetRef) THEN
+    RETURN;
+END_IF
+
+THIS^.fbStates.CallAfterInitStateMover(
+    aiMotionStage         := aiMotionStage,
+    astPositionState      := astPositionState,
+    nActiveMotorCount     := nStateMotorCount,
+    eEnumSet              := eEnumSetRef,
+    eEnumGet              := eEnumGetRef,
+    bEnableMotion         := bEnableMotion,
+    eMotionRequestPolicy  := E_MotionRequestPolicy.INTERRUPT,
+);
+
+THIS^.fbStates.CallAfterInitPMPS(
+    aiMotionStage         := aiMotionStage,
+    astPositionState      := astPositionState,
+    bEnableBeamParams     := bEnableBeamParams,
+    bEnablePositionLimits := bEnablePositionLimits,
+    bReadDBNow            := bReadDBNow,
+    bFileReaderBusy       := bFileReaderBusy,
+    bFileReaderError      := bFileReaderError,
+    fbFFHWO               := fbFFHWO,
+    fbArbiter             := fbArbiter,
+    sDeviceName           := sDeviceName,
+    sTransitionKey        := sTransitionKey
+);
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="FB_Init" Id="{54eb4fe4-44b5-476f-92f3-f0295cdcc5af}">
+      <Declaration><![CDATA[{attribute 'analysis' := '-33'}
+METHOD FB_Init : BOOL
+VAR_INPUT
+    bInitRetains           : BOOL;
+    bInCopyCode            : BOOL;
+    aiMotionStage          : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS] OF I_MotionStage;
+    astPositionState       : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS]
+                                            OF ARRAY[1..GeneralConstants.MAX_STATES] OF ST_PositionState;
+    fbFFHWO                : REFERENCE TO FB_HardwareFFOutput;
+    fbArbiter              : REFERENCE TO FB_Arbiter;
+    sDeviceName            : STRING;
+    sTransitionKey         : STRING;
+    bEnableBeamParams      : BOOL;
+    bEnablePositionLimits  : BOOL;
+    bReadDBNow             : BOOL;
+    bFileReaderBusy        : REFERENCE TO BOOL;
+    bFileReaderError       : REFERENCE TO BOOL;
+    iPowerMeter : I_DeviceAux;
+    iYagTempSensor : I_DeviceAux;
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^.aiMotionStage    REF= aiMotionStage;
+THIS^.astPositionState REF= astPositionState;
+THIS^.fbFFHWO          REF= fbFFHWO;
+THIS^.fbArbiter        REF= fbArbiter;
+THIS^.sDeviceName      := sDeviceName;
+THIS^.sTransitionKey   := sTransitionKey;
+THIS^.bEnableBeamParams     := bEnableBeamParams;
+THIS^.bEnablePositionLimits := bEnablePositionLimits;
+THIS^.bReadDBNow            := bReadDBNow;
+THIS^.bFileReaderBusy       REF= bFileReaderBusy;
+THIS^.bFileReaderError      REF= bFileReaderError;
+THIS^.iPowerMeter := iPowerMeter;
+THIS^.iYagTempSensor := iYagTempSensor;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="ReferencesValid" Id="{4dae0a8e-a29c-420b-955f-690aca3f289b}">
+      <Declaration><![CDATA[(* TRUE once every reference the device needs is bound. *)
+METHOD PROTECTED ReferencesValid : BOOL
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[ReferencesValid := __ISVALIDREF(aiMotionStage)
+                AND __ISVALIDREF(astPositionState)
+                AND __ISVALIDREF(fbFFHWO)
+                AND __ISVALIDREF(fbArbiter)
+                AND __ISVALIDREF(eEnumSetRef)
+                AND __ISVALIDREF(eEnumGetRef);
+]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
