@@ -1,8 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
-  <POU Name="FB_KBOTest" Id="{3c7d9a21-4f6b-48e2-9d1a-6b5c8e2f0a91}" SpecialFunc="None">
+  <POU Name="FB_Coating_StatesTest" Id="{3c7d9a21-4f6b-48e2-9d1a-6b5c8e2f0a91}" SpecialFunc="None">
     <Declaration><![CDATA[(*
-    Integration smoke for FB_KBO_Coating_States. Proves the FB_Init/
+    Integration smoke for FB_Coating_States_Si_B4C. Proves the FB_Init/
     CallAfterInit wiring, per-state sName/fDelta (FB_CC_InternalStateConfig),
     per-state nEncoderCount/sPmpsState (FB_CC_StatePMPSEncConfig), and the
     one-shot orientation-based SetMotionParam call drive FB_MotionStageNC
@@ -17,7 +17,7 @@
     raw-counts calibration still comes before production cutover.
 *)
 {attribute 'analysis' := '-33'}
-FUNCTION_BLOCK FB_KBOTest EXTENDS FB_TestSuite
+FUNCTION_BLOCK FB_Coating_StatesTest EXTENDS FB_TestSuite
 VAR
     axRef    : AXIS_REF;
     fbPDS    : LCLS_Tc_DevAbs.FB_PersistentDataStorage;
@@ -58,17 +58,17 @@ VAR
     );
 
     afbStatePMPS : ARRAY[1..2] OF FB_CC_StatePMPSEncConfig[
-        (stPositionState := astPositionState[1][E_KBO_CoatingStates.Si],
+        (stPositionState := astPositionState[1][E_Si_B4C_CoatingStates.Si],
          stDefault       := stDefault,
          nEncoderCount   := 1000,
          sPmpsState      := 'TST:KBO-Si'),
-        (stPositionState := astPositionState[1][E_KBO_CoatingStates.B4C],
+        (stPositionState := astPositionState[1][E_Si_B4C_CoatingStates.B4C],
          stDefault       := stDefault,
          nEncoderCount   := 2000,
          sPmpsState      := 'TST:KBO-B4C')
     ];
 
-    fbKBO : FB_KBO_Coating_States(
+    fbKBO : FB_Coating_States_Si_B4C(
         aiMotionStage    := aiMotionStage,
         astPositionState := astPositionState,
         fbFFHWO          := fbFFHWO,
@@ -125,24 +125,21 @@ CASE nTestStep OF
         (* Wait for cold-start stabilisation before commanding a move. *)
         IF fbMotorY.stMotionStatus.bStageReady
            AND NOT fbMotorY.stMotionStatus.bError THEN
-            fbKBO.EnumSet := E_KBO_CoatingStates.Si;
+            fbKBO.EnumSet := E_Si_B4C_CoatingStates.Si;
             nTestStep     := 3;
         END_IF
     3:
-        IF fbKBO.eEnumGet = E_KBO_CoatingStates.Si
+        IF fbKBO.eEnumGet = E_Si_B4C_CoatingStates.Si
            AND NOT fbMotorY.stMotionStatus.bMoving THEN
             fSiPosition := fbMotorY.stMotionStatus.fActPosition;
-            fbKBO.EnumSet := E_KBO_CoatingStates.B4C;
+            fbKBO.EnumSet := E_Si_B4C_CoatingStates.B4C;
             nTestStep     := 4;
         END_IF
     4:
-        IF fbKBO.eEnumGet = E_KBO_CoatingStates.B4C
+        IF fbKBO.eEnumGet = E_Si_B4C_CoatingStates.B4C
            AND NOT fbMotorY.stMotionStatus.bMoving THEN
             fB4CPosition := fbMotorY.stMotionStatus.fActPosition;
-            (* Prove the raw-counts path actually drove two different
-               encoder targets to two different physical positions -
-               not a specific value, since the sim axis scale factor
-               isn't independently known here. *)
+            (* The two raw-count targets reach two different positions. *)
             AssertTrue(
                 Condition := ABS(fB4CPosition - fSiPosition) > 0.01,
                 Message   := 'T01: Si and B4C did not settle at distinct positions');
