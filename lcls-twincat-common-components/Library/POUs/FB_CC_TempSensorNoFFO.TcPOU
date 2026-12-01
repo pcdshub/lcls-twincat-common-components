@@ -1,0 +1,30 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_CC_TempSensorNoFFO" Id="{42471bf3-380c-4ddc-a537-2fa8cc12d741}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Display-only temperature sensor: LCLS General FB_TempSensor (TEMP, CONN, ERR)
+   with no fast fault and no extra PVs, plus the SetRawCounts test seam that
+   FB_CC_TempSensor also has. The slit RTDs use it, since every deployed slit
+   only reports its temperatures. Use FB_CC_TempSensor where a temperature must
+   trip the beam.
+*)
+FUNCTION_BLOCK FB_CC_TempSensorNoFFO EXTENDS FB_TempSensor
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[SUPER^();
+]]></ST>
+    </Implementation>
+    <Method Name="SetRawCounts" Id="{50c1170d-0a83-4ec7-a6f4-a7c092daa6d1}">
+      <Declaration><![CDATA[(* Test seam: writes the raw terminal counts that the IO link normally supplies,
+   so tests drive the sensor without reaching into the base FB. *)
+METHOD INTERNAL SetRawCounts
+VAR_INPUT
+    Counts : INT;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^.iRaw := Counts;
+]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

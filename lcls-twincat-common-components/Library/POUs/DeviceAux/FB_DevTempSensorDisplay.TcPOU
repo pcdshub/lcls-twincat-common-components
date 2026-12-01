@@ -1,0 +1,27 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_DevTempSensorDisplay" Id="{ae66fe9e-60c5-4315-88a8-582df115224f}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Display-only temperature sensor of a state device: FB_CC_TempSensorNoFFO
+   (LCLS General FB_TempSensor: TEMP, CONN, ERR) run by the device core through
+   I_DeviceAux. It never trips the beam. For the installations whose sensors
+   only report, such as the kfe-rix ATMs and the kfe WFS, SATT and PPM built on
+   older libraries.
+*)
+FUNCTION_BLOCK FB_DevTempSensorDisplay EXTENDS FB_CC_TempSensorNoFFO IMPLEMENTS I_DeviceAux
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[SUPER^();]]></ST>
+    </Implementation>
+    <Method Name="Update" Id="{e9b33b8e-8f7d-4724-a8ce-05405f874bdf}">
+      <Declaration><![CDATA[(* Reads the sensor; the context is not needed. *)
+METHOD Update
+VAR_INPUT
+    stContext : ST_DeviceAuxContext;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^();]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

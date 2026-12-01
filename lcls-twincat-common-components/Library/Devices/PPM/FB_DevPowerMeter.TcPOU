@@ -1,0 +1,70 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_DevPowerMeter" Id="{a5dda19c-608c-4c8b-a59b-3c1b37ecc092}" SpecialFunc="None">
+    <Declaration><![CDATA[(* PPM power meter run by the device core through I_DeviceAux: FB_PPM_PowerMeter
+   (same variables, link points and PVs) with its fast fault output, calibration
+   and terminal range set at instantiation. Its temperature trips only while the
+   PPM is at POWERMETER, as in FB_PPM. *)
+FUNCTION_BLOCK FB_DevPowerMeter EXTENDS FB_PPM_PowerMeter IMPLEMENTS I_DeviceAux
+VAR
+    {attribute 'no_copy'}
+    fbFFHWORef : REFERENCE TO FB_HardwareFFOutput;
+END_VAR
+VAR CONSTANT
+    // State value of POWERMETER in E_PPM_States.
+    nPowerMeterState : UINT := 2;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[SUPER^(
+    fbFFHWO := fbFFHWO
+);]]></ST>
+    </Implementation>
+    <Method Name="FB_Init" Id="{9e6122d3-ecfd-4075-8487-d8a20f977fa8}">
+      <Declaration><![CDATA[(* Stores the fast fault output and sets the calibration (fResponsivity, 0
+   when the responsive energy is not calculated) and the terminal range (15,
+   10000 and 0 fit an EL3062; an EL3602 needs iTermBits 31). *)
+METHOD FB_Init : BOOL
+VAR_INPUT
+    bInitRetains  : BOOL;
+    bInCopyCode   : BOOL;
+    fbFFHWO       : REFERENCE TO FB_HardwareFFOutput;
+    fResponsivity : LREAL;
+    iTermBits     : UINT;
+    fTermMax      : REAL;
+    fTermMin      : REAL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^.fbFFHWORef REF= fbFFHWO;
+THIS^.Configure(
+    Responsivity := fResponsivity,
+    TermBits     := iTermBits,
+    TermMax      := fTermMax,
+    TermMin      := fTermMin
+);]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Update" Id="{f984e953-ea7f-41c8-b926-96c532a44f3c}">
+      <Declaration><![CDATA[(* Runs the power meter for the current state and axis state. *)
+METHOD Update
+VAR_INPUT
+    stContext : ST_DeviceAuxContext;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF NOT __ISVALIDREF(fbFFHWORef) THEN
+    RETURN;
+END_IF
+THIS^(
+    fTempSP      := stContext.fTempThreshold,
+    bVetoTempFFO := stContext.nState <> nPowerMeterState,
+    sDeviceName  := stContext.sDeviceName,
+    eEnumGet     := stContext.nState,
+    stYAxisState := stContext.nAxisState,
+    fbFFHWO      := fbFFHWORef
+);]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

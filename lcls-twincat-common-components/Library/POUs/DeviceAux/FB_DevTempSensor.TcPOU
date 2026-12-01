@@ -1,0 +1,60 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_DevTempSensor" Id="{765e177a-d024-4e6a-b9c3-e4fea346e86d}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Tripping temperature sensor of a state device: FB_CC_TempSensor (same
+   variables, link points and PVs) run by the device core through I_DeviceAux.
+   It trips at the reactive temperature threshold of the current state and when
+   the sensor is disconnected, and is vetoed while the device is at OUT (state 1),
+   as the CC v3.12 device sensors were. The fast fault output is mandatory, so it
+   comes through FB_Init. Set fResolution in the declaration for an RTD terminal
+   (0.01 for an EL3202-0020).
+*)
+FUNCTION_BLOCK FB_DevTempSensor EXTENDS FB_CC_TempSensor IMPLEMENTS I_DeviceAux
+VAR
+    {attribute 'no_copy'}
+    fbFFHWORef : REFERENCE TO FB_HardwareFFOutput;
+END_VAR
+VAR CONSTANT
+    // State value of OUT in every device enum.
+    nOutState : UINT := 1;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[SUPER^(
+    io_fbFFHWO := io_fbFFHWO
+);]]></ST>
+    </Implementation>
+    <Method Name="FB_Init" Id="{c24eec29-63b3-4eed-920c-48db3d18bbaf}">
+      <Declaration><![CDATA[(* Stores the fast fault output the sensor trips. *)
+METHOD FB_Init : BOOL
+VAR_INPUT
+    bInitRetains : BOOL;
+    bInCopyCode  : BOOL;
+    fbFFHWO      : REFERENCE TO FB_HardwareFFOutput;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^.fbFFHWORef REF= fbFFHWO;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Update" Id="{5837fc71-3b3b-4a96-a766-f377bd1b099c}">
+      <Declaration><![CDATA[(* Runs the sensor against the current state's threshold, vetoed at OUT. *)
+METHOD Update
+VAR_INPUT
+    stContext : ST_DeviceAuxContext;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF NOT __ISVALIDREF(fbFFHWORef) THEN
+    RETURN;
+END_IF
+THIS^(
+    fFaultThreshold := stContext.fTempThreshold,
+    bVeto           := stContext.nState = nOutState,
+    sDevName        := stContext.sDeviceName,
+    io_fbFFHWO      := fbFFHWORef
+);]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

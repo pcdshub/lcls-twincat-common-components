@@ -1,0 +1,250 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_DeviceAuxTest" Id="{981ed6f1-3d55-41bf-8609-c3e002496766}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Tests of the device auxiliary parts: FB_DeviceAuxSet, the temperature sensors,
+   the flow meter and the PPM power meter. Each test sets a context and calls
+   Update, the way a device core does. *)
+{attribute 'analysis' := '-33'}
+FUNCTION_BLOCK FB_DeviceAuxTest EXTENDS FB_TestSuite
+VAR
+    fbFFHWO      : FB_HardwareFFOutput;
+    stContext    : ST_DeviceAuxContext := (sDeviceName := 'TST:AUX');
+    fbSet        : FB_DeviceAuxSet;
+    afbSwitch    : ARRAY[1..9] OF FB_DevFlowSwitch;
+    fbTrip       : FB_DevTempSensor(fbFFHWO := fbFFHWO);
+    fbDisplay    : FB_DevTempSensorDisplay;
+    fbFlow       : FB_DevFlowMeter;
+    fbSetAll     : FB_DeviceAuxSet;
+    fbDisplayAll : FB_DevTempSensorDisplay;
+    fbSwitchAll  : FB_DevFlowSwitch;
+    fbPower      : FB_DevPowerMeter(
+        fbFFHWO       := fbFFHWO,
+        fResponsivity := 0,
+        iTermBits     := 15,
+        fTermMax      := 10000,
+        fTermMin      := 0
+    );
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[GivenSetThenAttachRejectsMissingDuplicateAndOverflow();
+GivenTripSensorThenItFaultsAboveThresholdOnlyInBeam();
+GivenDisplaySensorThenItOnlyReads();
+GivenFlowMeterThenFixedOffsetOverwritesTheEpicsOffset();
+GivenUpdateAllThenEveryPartRuns();
+GivenPowerMeterThenItsTemperatureTripsOnlyAtPowerMeter();]]></ST>
+    </Implementation>
+    <Method Name="GivenSetThenAttachRejectsMissingDuplicateAndOverflow" Id="{6e9535d2-fec7-4044-a8d6-8e00424b534b}">
+      <Declaration><![CDATA[(* Attach refuses a missing part, keeps one entry for a part added twice, and refuses a ninth part. *)
+METHOD PRIVATE GivenSetThenAttachRejectsMissingDuplicateAndOverflow
+VAR
+    i : UINT;
+    iNone : I_DeviceAux;
+    bAdded : BOOL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+bAdded := fbSet.Attach(
+    iAux := iNone
+);
+AssertFalse(
+    Condition := bAdded,
+    Message := 'A missing part must be refused'
+);
+bAdded := fbSet.Attach(
+    iAux := afbSwitch[1]
+);
+AssertTrue(
+    Condition := bAdded,
+    Message := 'The first part must be added'
+);
+bAdded := fbSet.Attach(
+    iAux := afbSwitch[1]
+);
+AssertTrue(
+    Condition := bAdded,
+    Message := 'Adding the same part again must report it is in the list'
+);
+AssertEquals_UINT(
+    Expected := 1,
+    Actual := fbSet.Count,
+    Message := 'A part added twice must count once'
+);
+FOR i := 2 TO 8 DO
+    fbSet.Attach(
+        iAux := afbSwitch[i]
+    );
+END_FOR
+bAdded := fbSet.Attach(
+    iAux := afbSwitch[9]
+);
+AssertFalse(
+    Condition := bAdded,
+    Message := 'A ninth part must be refused'
+);
+AssertEquals_UINT(
+    Expected := 8,
+    Actual := fbSet.Count,
+    Message := 'The list holds eight parts'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenTripSensorThenItFaultsAboveThresholdOnlyInBeam" Id="{3f4aa4c5-b984-4921-b363-9c64babfede0}">
+      <Declaration><![CDATA[(* The trip sensor faults at the threshold while a target is in, and is vetoed at OUT. *)
+METHOD PRIVATE GivenTripSensorThenItFaultsAboveThresholdOnlyInBeam
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbTrip.SetRawCounts(
+    Counts := 1000
+);
+stContext.nState := 2;
+stContext.fTempThreshold := 30;
+fbTrip.Update(
+    stContext := stContext
+);
+AssertFalse(
+    Condition := fbTrip.FFO.i_xOK,
+    Message := 'Above the threshold in the beam must fault'
+);
+stContext.nState := 1;
+stContext.fTempThreshold := 30;
+fbTrip.Update(
+    stContext := stContext
+);
+AssertTrue(
+    Condition := fbTrip.FFO.i_xOK,
+    Message := 'At OUT the fault must be vetoed'
+);
+fbTrip.SetRawCounts(
+    Counts := 100
+);
+stContext.nState := 2;
+stContext.fTempThreshold := 30;
+fbTrip.Update(
+    stContext := stContext
+);
+AssertTrue(
+    Condition := fbTrip.FFO.i_xOK,
+    Message := 'Below the threshold in the beam must be OK'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenDisplaySensorThenItOnlyReads" Id="{0c2262d2-52a8-460f-8cb7-84b90d63ead3}">
+      <Declaration><![CDATA[(* The display sensor scales its counts and has no fast fault. *)
+METHOD PRIVATE GivenDisplaySensorThenItOnlyReads
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbDisplay.SetRawCounts(
+    Counts := 1000
+);
+stContext.nState := 2;
+stContext.fTempThreshold := 30;
+fbDisplay.Update(
+    stContext := stContext
+);
+AssertEquals_LREAL(
+    Expected := 100,
+    Actual := fbDisplay.fTemp,
+    Delta := 1E-6,
+    Message := 'The display sensor must read 100 degrees'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenFlowMeterThenFixedOffsetOverwritesTheEpicsOffset" Id="{05667d19-c54b-40d6-8ac5-904b982c1000}">
+      <Declaration><![CDATA[(* Without a fixed offset the OFF value stays as EPICS wrote it; with one, every update writes it. *)
+METHOD PRIVATE GivenFlowMeterThenFixedOffsetOverwritesTheEpicsOffset
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbFlow.fOffset := 5;
+stContext.nState := 1;
+stContext.fTempThreshold := 30;
+fbFlow.Update(
+    stContext := stContext
+);
+AssertEquals_LREAL(
+    Expected := 5,
+    Actual := fbFlow.fOffset,
+    Delta := 1E-6,
+    Message := 'Without a fixed offset OFF must stay as written'
+);
+fbFlow.FixedOffset := 0;
+fbFlow.Update(
+    stContext := stContext
+);
+AssertEquals_LREAL(
+    Expected := 0,
+    Actual := fbFlow.fOffset,
+    Delta := 1E-6,
+    Message := 'A fixed offset must be written over OFF'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenUpdateAllThenEveryPartRuns" Id="{4e07f990-e5fb-4103-8c1f-2fb4d36d6dea}">
+      <Declaration><![CDATA[(* UpdateAll runs each part in the list. *)
+METHOD PRIVATE GivenUpdateAllThenEveryPartRuns
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbDisplayAll.SetRawCounts(
+    Counts := 250
+);
+fbSetAll.Attach(
+    iAux := fbDisplayAll
+);
+fbSetAll.Attach(
+    iAux := fbSwitchAll
+);
+stContext.nState := 2;
+stContext.fTempThreshold := 30;
+fbSetAll.UpdateAll(
+    stContext := stContext
+);
+AssertEquals_LREAL(
+    Expected := 25,
+    Actual := fbDisplayAll.fTemp,
+    Delta := 1E-6,
+    Message := 'The display sensor in the list must have run'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenPowerMeterThenItsTemperatureTripsOnlyAtPowerMeter" Id="{ca34da1a-9d22-480a-b3a4-8b109329593c}">
+      <Declaration><![CDATA[(* The power meter temperature faults only while the PPM is at POWERMETER (state 2). *)
+METHOD PRIVATE GivenPowerMeterThenItsTemperatureTripsOnlyAtPowerMeter
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbPower.fbTempSensor.SetRawCounts(
+    Counts := 10000
+);
+stContext.nState := 2;
+stContext.fTempThreshold := 30;
+fbPower.Update(
+    stContext := stContext
+);
+AssertFalse(
+    Condition := fbPower.fbTempSensor.FFO.i_xOK,
+    Message := 'Above the threshold at POWERMETER must fault'
+);
+stContext.nState := 3;
+stContext.fTempThreshold := 30;
+fbPower.Update(
+    stContext := stContext
+);
+AssertTrue(
+    Condition := fbPower.fbTempSensor.FFO.i_xOK,
+    Message := 'Away from POWERMETER the fault must be vetoed'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
