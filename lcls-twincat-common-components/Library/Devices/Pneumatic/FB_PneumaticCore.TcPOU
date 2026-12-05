@@ -1,0 +1,383 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_PneumaticCore" Id="{cbfe7c5c-3126-400b-af71-f63656e73d06}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    All the logic of a pneumatic actuator with two limit switches and two outputs, without PVs or IO.
+    FB_PneumaticActuator and FB_MPA each hold one. Around a single body call per scan they copy their
+    limit switches, permissions and command PVs in, copy the state, commands and outputs back, and
+    keep their own PV layout, error latch and fast fault.
+    The body runs the steps of the production blocks in their order, so every result lands in the
+    same scan as in the legacy code:
+        1. The first scan clears both commands.
+        2. Position state from the limit switches (in AND out is INVALID, only out is RETRACTED, only
+           in is INSERTED, neither is MOVING), then Done, Busy and MPS OK from the commands as they
+           stand before arbitration.
+        3. Command arbitration (CommandMode), then HoldMatchingCommand.
+        4. Outputs from the commands and the insert and retract OK bits. With bDropWhenSeated, an
+           output drops once its limit switch has been active for SeatDuration.
+        5. Timeout and seat timers on the outputs and limit switches of this scan.
+    Settings, with the defaults of the legacy FB_MotionPneumaticActuator:
+        CommandMode: CANCEL_BOTH clears both commands when both are set, and clears a command whose
+            opposite output was on in the previous scan. LATEST_WINS (FB_MPA) clears the other command
+            on a rising edge, insert first, then clears both if both are still set.
+        HoldMatchingCommand: FALSE. TRUE (FB_MPA) raises the command of the active limit switch when
+            no command is set, so the output holds the position, also after a restart. A stopper
+            keeps FALSE: after a restart its commands are clear, its output is off and it inserts.
+        MpsRule: AT_ANY_LIMIT is OK when RETRACTED or INSERTED. AT_COMMANDED_LIMIT (FB_MPA) is
+            (retract command AND out switch) XOR (in switch AND insert command). It is also OK with
+            both switches active and a retract command, as deployed.
+        TimeoutDuration 10 s (FB_MPA 5 s), SeatDuration 1 s.
+    Kept as deployed: a timeout runs on the output, not on the move, so a held output reports a
+    timeout as soon as its limit switch drops out after TimeoutDuration.
+*)
+FUNCTION_BLOCK FB_PneumaticCore IMPLEMENTS I_PneumaticCore
+VAR_INPUT
+    // Inserted (in) and retracted (out) limit switches
+    bInLimitSwitch : BOOL;
+    bOutLimitSwitch : BOOL;
+    // Permission to drive each output
+    bInsertOK : BOOL;
+    bRetractOK : BOOL;
+    // TRUE drops an output once it has been seated in its limit switch for SeatDuration
+    bDropWhenSeated : BOOL;
+END_VAR
+VAR_OUTPUT
+    eState : E_PnuematicActuatorPositionState := E_PnuematicActuatorPositionState.INVALID;
+    bDone : BOOL;
+    bBusy : BOOL;
+    bMpsOk : BOOL;
+    bInsertOutput : BOOL;
+    bRetractOutput : BOOL;
+    bInsertTimedOut : BOOL;
+    bRetractTimedOut : BOOL;
+END_VAR
+VAR
+    bInsertCmd : BOOL;
+    bRetractCmd : BOOL;
+    eCommandMode : E_PneumaticCommandMode := E_PneumaticCommandMode.CANCEL_BOTH;
+    bHoldMatchingCommand : BOOL;
+    eMpsRule : E_PneumaticMpsRule := E_PneumaticMpsRule.AT_ANY_LIMIT;
+    tTimeout : TIME := T#10S;
+    tSeat : TIME := T#1S;
+    rtFirstScan : R_TRIG;
+    rtInsertCmd : R_TRIG;
+    rtRetractCmd : R_TRIG;
+    tonInsertTimeout : TON;
+    tonRetractTimeout : TON;
+    tonInsertSeated : TON;
+    tonRetractSeated : TON;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[rtFirstScan(CLK := TRUE);
+IF rtFirstScan.Q THEN
+    bInsertCmd := FALSE;
+    bRetractCmd := FALSE;
+END_IF
+
+IF bInLimitSwitch AND bOutLimitSwitch THEN
+    eState := E_PnuematicActuatorPositionState.INVALID;
+ELSIF NOT bInLimitSwitch AND bOutLimitSwitch THEN
+    eState := E_PnuematicActuatorPositionState.RETRACTED;
+ELSIF bInLimitSwitch AND NOT bOutLimitSwitch THEN
+    eState := E_PnuematicActuatorPositionState.INSERTED;
+ELSE
+    eState := E_PnuematicActuatorPositionState.MOVING;
+END_IF
+
+// Done, Busy and MPS OK use the commands before arbitration, as the legacy blocks do
+bDone := (bRetractCmd AND eState = E_PnuematicActuatorPositionState.RETRACTED)
+    OR (bInsertCmd AND eState = E_PnuematicActuatorPositionState.INSERTED);
+bBusy := (bRetractCmd AND eState <> E_PnuematicActuatorPositionState.RETRACTED)
+    OR (bInsertCmd AND eState <> E_PnuematicActuatorPositionState.INSERTED);
+IF eMpsRule = E_PneumaticMpsRule.AT_COMMANDED_LIMIT THEN
+    bMpsOk := (bRetractCmd AND bOutLimitSwitch) XOR (bInLimitSwitch AND bInsertCmd);
+ELSE
+    bMpsOk := eState = E_PnuematicActuatorPositionState.RETRACTED
+        OR eState = E_PnuematicActuatorPositionState.INSERTED;
+END_IF
+
+IF eCommandMode = E_PneumaticCommandMode.LATEST_WINS THEN
+    rtInsertCmd(CLK := bInsertCmd);
+    IF rtInsertCmd.Q THEN
+        bRetractCmd := FALSE;
+    END_IF
+    rtRetractCmd(CLK := bRetractCmd);
+    IF rtRetractCmd.Q THEN
+        bInsertCmd := FALSE;
+    END_IF
+    IF bInsertCmd AND bRetractCmd THEN
+        bInsertCmd := FALSE;
+        bRetractCmd := FALSE;
+    END_IF
+ELSE
+    IF bInsertCmd AND bRetractCmd THEN
+        bInsertCmd := FALSE;
+        bRetractCmd := FALSE;
+    END_IF
+    // The outputs here are still those of the previous scan
+    IF bInsertOutput THEN
+        bRetractOutput := FALSE;
+        bRetractCmd := FALSE;
+    END_IF
+    IF bRetractOutput THEN
+        bInsertOutput := FALSE;
+        bInsertCmd := FALSE;
+    END_IF
+END_IF
+
+IF bHoldMatchingCommand AND NOT (bInsertCmd OR bRetractCmd) THEN
+    IF eState = E_PnuematicActuatorPositionState.RETRACTED THEN
+        bRetractCmd := TRUE;
+    ELSIF eState = E_PnuematicActuatorPositionState.INSERTED THEN
+        bInsertCmd := TRUE;
+    END_IF
+END_IF
+
+// The commands are exclusive here, so the FB_MPA output exclusion has nothing left to clear
+bRetractOutput := bRetractOK AND bRetractCmd AND NOT bInsertCmd;
+bInsertOutput := bInsertOK AND bInsertCmd AND NOT bRetractCmd;
+
+// The seat timers are those of the previous scan, as in the legacy block
+IF bDropWhenSeated THEN
+    IF bRetractCmd AND bOutLimitSwitch AND tonRetractSeated.Q THEN
+        bRetractOutput := FALSE;
+    END_IF
+    IF bInsertCmd AND bInLimitSwitch AND tonInsertSeated.Q THEN
+        bInsertOutput := FALSE;
+    END_IF
+END_IF
+
+tonInsertTimeout(
+    IN := bInsertOutput,
+    PT := tTimeout
+);
+tonRetractTimeout(
+    IN := bRetractOutput,
+    PT := tTimeout
+);
+tonInsertSeated(
+    IN := bInLimitSwitch,
+    PT := tSeat
+);
+tonRetractSeated(
+    IN := bOutLimitSwitch,
+    PT := tSeat
+);
+bInsertTimedOut := NOT bInLimitSwitch AND tonInsertTimeout.Q;
+bRetractTimedOut := NOT bOutLimitSwitch AND tonRetractTimeout.Q;]]></ST>
+    </Implementation>
+    <Property Name="State" Id="{e5e6533a-6512-46a5-8b0b-09d6f22db816}">
+      <Declaration><![CDATA[(* Position state from the last body call. *)
+PROPERTY State : E_PnuematicActuatorPositionState]]></Declaration>
+      <Get Name="Get" Id="{3c0a7d52-91b4-4f0e-a6d8-5b2e8f1c4a73}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[State := eState;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="Done" Id="{6533b2d6-a5c2-4305-b5c0-e11824103f90}">
+      <Declaration><![CDATA[(* The commanded direction is at its limit switch. *)
+PROPERTY Done : BOOL]]></Declaration>
+      <Get Name="Get" Id="{52f289db-d1f2-4dcf-b43f-d627006d8539}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[Done := bDone;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="Busy" Id="{2bc76684-37f6-4d1d-b46a-04c5a9c79e86}">
+      <Declaration><![CDATA[(* A command is set and its limit switch is not reached. *)
+PROPERTY Busy : BOOL]]></Declaration>
+      <Get Name="Get" Id="{99bc1194-8808-453e-94ae-ba54ab10d29b}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[Busy := bBusy;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="MpsOk" Id="{a63d830c-a8c1-4018-bde2-f9c7d1cfba2f}">
+      <Declaration><![CDATA[(* MPS OK under MpsRule. *)
+PROPERTY MpsOk : BOOL]]></Declaration>
+      <Get Name="Get" Id="{498b5dcf-ce27-4a84-9041-452eb71f2811}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[MpsOk := bMpsOk;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="InsertOutput" Id="{8d1ae4fa-5300-4c0a-b8d7-44820988d6ce}">
+      <Declaration><![CDATA[(* Insert output computed by the last body call. *)
+PROPERTY InsertOutput : BOOL]]></Declaration>
+      <Get Name="Get" Id="{01e42d6c-0b06-40c1-94a6-a754118b31cb}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[InsertOutput := bInsertOutput;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="RetractOutput" Id="{f431a1ca-cd3e-4cde-a5a7-cd57f3436a9d}">
+      <Declaration><![CDATA[(* Retract output computed by the last body call. *)
+PROPERTY RetractOutput : BOOL]]></Declaration>
+      <Get Name="Get" Id="{ae7c9b03-61a3-440c-bc35-56092ffd9b1b}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[RetractOutput := bRetractOutput;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="InsertTimedOut" Id="{b17c52e8-4d36-4a90-8e1f-2c6a9d03f7b1}">
+      <Declaration><![CDATA[(* The insert output is on, its limit switch is not reached and the timeout has elapsed. *)
+PROPERTY InsertTimedOut : BOOL]]></Declaration>
+      <Get Name="Get" Id="{0d94e6a2-58b3-4c17-9a6e-f13b7c8d2e45}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[InsertTimedOut := bInsertTimedOut;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="RetractTimedOut" Id="{7a3e90d4-c2b1-4f58-b6a7-95d1e0c4f832}">
+      <Declaration><![CDATA[(* The retract output is on, its limit switch is not reached and the timeout has elapsed. *)
+PROPERTY RetractTimedOut : BOOL]]></Declaration>
+      <Get Name="Get" Id="{e45c18b7-3a96-4d02-8f7b-6c1d9a0e53f4}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[RetractTimedOut := bRetractTimedOut;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="InsertTimeoutElapsed" Id="{92a949e6-daa8-430b-b2ed-dddc969858d4}">
+      <Declaration><![CDATA[(* The insert timeout timer has elapsed, whatever the limit switch says. *)
+PROPERTY InsertTimeoutElapsed : BOOL]]></Declaration>
+      <Get Name="Get" Id="{cd7156ed-5454-48be-8e6e-5d9c052b04b4}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[InsertTimeoutElapsed := tonInsertTimeout.Q;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="RetractTimeoutElapsed" Id="{5f0b629e-c3c1-4331-b9ab-ef3a3315134e}">
+      <Declaration><![CDATA[(* The retract timeout timer has elapsed, whatever the limit switch says. *)
+PROPERTY RetractTimeoutElapsed : BOOL]]></Declaration>
+      <Get Name="Get" Id="{17796502-5a0a-4e60-83ef-f0f334544a93}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[RetractTimeoutElapsed := tonRetractTimeout.Q;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="InsertCmd" Id="{98cdece9-64b4-47f4-b8df-0a967281c8a5}">
+      <Declaration><![CDATA[(* Insert command. The block copies its command PV in before the body call and back after it. *)
+PROPERTY InsertCmd : BOOL]]></Declaration>
+      <Get Name="Get" Id="{759f8a38-fd89-4fc1-b4b2-04010f2783c1}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[InsertCmd := bInsertCmd;]]></ST>
+        </Implementation>
+      </Get>
+      <Set Name="Set" Id="{91739434-2923-467e-9777-18576ec1b221}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[bInsertCmd := InsertCmd;]]></ST>
+        </Implementation>
+      </Set>
+    </Property>
+    <Property Name="RetractCmd" Id="{ef45f4e1-54f6-43e4-ac3b-981c82c4251a}">
+      <Declaration><![CDATA[(* Retract command. The block copies its command PV in before the body call and back after it. *)
+PROPERTY RetractCmd : BOOL]]></Declaration>
+      <Get Name="Get" Id="{63b97e67-9010-4817-b8bf-ae1f490248f0}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[RetractCmd := bRetractCmd;]]></ST>
+        </Implementation>
+      </Get>
+      <Set Name="Set" Id="{16a186d9-d987-4a79-9ad0-f09c2f07ae4b}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[bRetractCmd := RetractCmd;]]></ST>
+        </Implementation>
+      </Set>
+    </Property>
+    <Property Name="CommandMode" Id="{e28d0844-d486-486d-b050-79d749924178}">
+      <Declaration><![CDATA[(* Command arbitration. Default CANCEL_BOTH (legacy actuator); FB_MPA sets LATEST_WINS. *)
+PROPERTY CommandMode : E_PneumaticCommandMode]]></Declaration>
+      <Get Name="Get" Id="{63aa7403-e25e-478c-af1a-f8f89fc99406}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[CommandMode := eCommandMode;]]></ST>
+        </Implementation>
+      </Get>
+      <Set Name="Set" Id="{9823c99c-ff79-4442-a6d5-a10ddeffddfc}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[eCommandMode := CommandMode;]]></ST>
+        </Implementation>
+      </Set>
+    </Property>
+    <Property Name="HoldMatchingCommand" Id="{d48e66bd-76c8-4272-89ae-1981bb117b33}">
+      <Declaration><![CDATA[(* TRUE raises the command of the active limit switch when no command is set. Default FALSE; FB_MPA sets TRUE. *)
+PROPERTY HoldMatchingCommand : BOOL]]></Declaration>
+      <Get Name="Get" Id="{f702234c-ee19-481a-89b7-8cba9096292f}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[HoldMatchingCommand := bHoldMatchingCommand;]]></ST>
+        </Implementation>
+      </Get>
+      <Set Name="Set" Id="{b1198704-39bc-4d60-9afe-d55485035a62}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[bHoldMatchingCommand := HoldMatchingCommand;]]></ST>
+        </Implementation>
+      </Set>
+    </Property>
+    <Property Name="MpsRule" Id="{39ee171c-d48e-4149-9758-8229f2e169c7}">
+      <Declaration><![CDATA[(* MPS rule. Default AT_ANY_LIMIT (legacy actuator); FB_MPA sets AT_COMMANDED_LIMIT. *)
+PROPERTY MpsRule : E_PneumaticMpsRule]]></Declaration>
+      <Get Name="Get" Id="{18c68ea0-d291-4670-bd62-178956035338}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[MpsRule := eMpsRule;]]></ST>
+        </Implementation>
+      </Get>
+      <Set Name="Set" Id="{c1feece6-6c01-4f3e-bafa-3b1d3800ce85}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[eMpsRule := MpsRule;]]></ST>
+        </Implementation>
+      </Set>
+    </Property>
+    <Property Name="TimeoutDuration" Id="{964116af-44db-4e49-b4cb-386a026c66e3}">
+      <Declaration><![CDATA[(* Time an output may stay on without its limit switch. Default 10 s; FB_MPA sets 5 s. *)
+PROPERTY TimeoutDuration : TIME]]></Declaration>
+      <Get Name="Get" Id="{ca07376b-b104-4166-84fd-6d48e30bdb5f}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[TimeoutDuration := tTimeout;]]></ST>
+        </Implementation>
+      </Get>
+      <Set Name="Set" Id="{27c88f13-ea0e-408f-b1f7-b82680922f8e}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[tTimeout := TimeoutDuration;]]></ST>
+        </Implementation>
+      </Set>
+    </Property>
+    <Property Name="SeatDuration" Id="{9322f45f-e159-4950-ad76-db59522378d5}">
+      <Declaration><![CDATA[(* Time a limit switch must stay active before bDropWhenSeated drops the output. Default 1 s. *)
+PROPERTY SeatDuration : TIME]]></Declaration>
+      <Get Name="Get" Id="{9783625d-a89a-436d-a059-795d160bdfc3}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[SeatDuration := tSeat;]]></ST>
+        </Implementation>
+      </Get>
+      <Set Name="Set" Id="{348935c0-7cef-4229-b75e-5d9d3992c8c8}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[tSeat := SeatDuration;]]></ST>
+        </Implementation>
+      </Set>
+    </Property>
+  </POU>
+</TcPlcObject>

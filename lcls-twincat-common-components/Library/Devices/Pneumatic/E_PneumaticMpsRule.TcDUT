@@ -1,0 +1,17 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="E_PneumaticMpsRule" Id="{16afc83b-50aa-4e9b-b253-ad8b32d1b156}">
+    <Declaration><![CDATA[(* When FB_PneumaticCore reports MPS OK. *)
+{attribute 'qualified_only'}
+{attribute 'strict'}
+TYPE E_PneumaticMpsRule :
+(
+    // OK when RETRACTED or INSERTED, whatever was commanded (legacy actuator)
+    AT_ANY_LIMIT := 0,
+    // OK when the commanded direction has reached its limit switch: (retract AND out) XOR (in AND insert) (FB_MPA)
+    AT_COMMANDED_LIMIT := 1
+);
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

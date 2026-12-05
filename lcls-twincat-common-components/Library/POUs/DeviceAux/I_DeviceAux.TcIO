@@ -1,0 +1,22 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <Itf Name="I_DeviceAux" Id="{d63321cd-da31-4ed1-b026-103912ae198c}">
+    <Declaration><![CDATA[(*
+    An auxiliary part of a state device: a temperature sensor, a flow meter, a
+    flow switch, a power meter. The device core calls Update every scan after its
+    state mover. The implementation decides from the context what to do: when to
+    veto, whether to trip, what to read. A part every installation of a device
+    needs, and that protects the beam, reaches the device through its FB_Init;
+    any other part through the device's AddAux method.
+*)
+INTERFACE I_DeviceAux
+]]></Declaration>
+    <Method Name="Update" Id="{b772223a-5b5c-46d6-a8df-98b12a9a5737}">
+      <Declaration><![CDATA[METHOD Update
+VAR_INPUT
+    stContext : ST_DeviceAuxContext;
+END_VAR
+]]></Declaration>
+    </Method>
+  </Itf>
+</TcPlcObject>

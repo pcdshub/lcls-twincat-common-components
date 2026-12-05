@@ -1,0 +1,19 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="E_B4C_Rh_CoatingStates" Id="{e344c0f3-dba3-4fd2-be8f-b8ea0938cb94}">
+    <Declaration><![CDATA[(* B4C/Rh mirror coating-state enum (rixs MR1K2, MR2K2, MR3K2, MR4K2).
+    UINT-typed so REFERENCE TO E_B4C_Rh_CoatingStates
+   is bridge-compatible with the ND mover's REFERENCE TO UINT.
+*)
+{attribute 'qualified_only'}
+{attribute 'strict'}
+TYPE E_B4C_Rh_CoatingStates :
+(
+    Unknown := 0,
+    B4C := 1,
+    Rh := 2
+) UINT;
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

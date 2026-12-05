@@ -1,0 +1,202 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_CC_StatePMPSConfigTest" Id="{2e80b1e2-5f5a-4e9f-94e1-29daf9c93f59}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Tests of the tolerance shared by FB_CC_StatePMPSConfig (program side) and
+   FB_CC_InternalStateConfig (device side): a non-zero program-wide tolerance
+   wins over the device default whichever configurator runs first, and a zero
+   one leaves the device default. FB_CC_StatePMPSEncConfig behaves the same. *)
+{attribute 'analysis' := '-33'}
+FUNCTION_BLOCK FB_CC_StatePMPSConfigTest EXTENDS FB_TestSuite
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[GivenTemplateToleranceWhenProgramRunsFirstThenItIsKept();
+GivenTemplateToleranceWhenDeviceRunsFirstThenItWins();
+GivenZeroTemplateToleranceThenDeviceDefaultApplies();
+GivenEncoderTemplateToleranceThenItWins();]]></ST>
+    </Implementation>
+    <Method Name="GivenTemplateToleranceWhenProgramRunsFirstThenItIsKept" Id="{ef283575-fe0e-4cdb-90e4-0985c4c45223}">
+      <Declaration><![CDATA[(* A non-zero stDefault.fDelta (PF2L0 uses 0.5) survives the device default when the program configurator runs first. *)
+METHOD PRIVATE GivenTemplateToleranceWhenProgramRunsFirstThenItIsKept
+VAR
+    stSlot : ST_PositionState;
+    stDefault : ST_PositionState := (
+        fDelta := 0.5,
+        bMoveOk := TRUE,
+        bValid := TRUE
+    );
+    fbPMPSConfig : FB_CC_StatePMPSConfig(
+        stPositionState := stSlot,
+        stDefault := stDefault,
+        fPosition := -31.905,
+        sPmpsState := 'TST:GBS-TARGET1a'
+    );
+    fbDeviceConfig : FB_CC_InternalStateConfig(
+        stPositionState := stSlot,
+        sName := 'TARGET1a',
+        fDelta := 2
+    );
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbPMPSConfig.CallAfterInit();
+fbDeviceConfig.CallAfterInit(
+    stPositionState := stSlot
+);
+AssertEquals_LREAL(
+    Expected := 0.5,
+    Actual := stSlot.fDelta,
+    Delta := 1E-9,
+    Message := 'The program tolerance must be kept'
+);
+AssertEquals_LREAL(
+    Expected := -31.905,
+    Actual := stSlot.fPosition,
+    Delta := 1E-9,
+    Message := 'The position must come from the declaration'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenTemplateToleranceWhenDeviceRunsFirstThenItWins" Id="{c22c462b-8c3f-4957-ab5c-aecc400623fd}">
+      <Declaration><![CDATA[(* A non-zero stDefault.fDelta replaces the device default when the device configurator runs first. *)
+METHOD PRIVATE GivenTemplateToleranceWhenDeviceRunsFirstThenItWins
+VAR
+    stSlot : ST_PositionState;
+    stDefault : ST_PositionState := (
+        fDelta := 0.5,
+        bMoveOk := TRUE,
+        bValid := TRUE
+    );
+    fbPMPSConfig : FB_CC_StatePMPSConfig(
+        stPositionState := stSlot,
+        stDefault := stDefault,
+        fPosition := -31.905,
+        sPmpsState := 'TST:GBS-TARGET1a'
+    );
+    fbDeviceConfig : FB_CC_InternalStateConfig(
+        stPositionState := stSlot,
+        sName := 'TARGET1a',
+        fDelta := 2
+    );
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+// Clear what the automatic CallAfterInit wrote, then run the device configurator first.
+stSlot.fDelta := 0;
+fbDeviceConfig.CallAfterInit(
+    stPositionState := stSlot
+);
+fbPMPSConfig.CallAfterInit();
+AssertEquals_LREAL(
+    Expected := 0.5,
+    Actual := stSlot.fDelta,
+    Delta := 1E-9,
+    Message := 'The program tolerance must replace the device default'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenZeroTemplateToleranceThenDeviceDefaultApplies" Id="{524351a8-a3b2-467d-9939-f6069a34514e}">
+      <Declaration><![CDATA[(* A zero stDefault.fDelta leaves the device default in place, in either order. *)
+METHOD PRIVATE GivenZeroTemplateToleranceThenDeviceDefaultApplies
+VAR
+    stSlot : ST_PositionState;
+    stDefault : ST_PositionState := (
+        fDelta := 0,
+        bMoveOk := TRUE,
+        bValid := TRUE
+    );
+    fbPMPSConfig : FB_CC_StatePMPSConfig(
+        stPositionState := stSlot,
+        stDefault := stDefault,
+        fPosition := -31.905,
+        sPmpsState := 'TST:GBS-TARGET1a'
+    );
+    fbDeviceConfig : FB_CC_InternalStateConfig(
+        stPositionState := stSlot,
+        sName := 'TARGET1a',
+        fDelta := 2
+    );
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+// Clear what the automatic CallAfterInit wrote, then run the device configurator first.
+stSlot.fDelta := 0;
+fbDeviceConfig.CallAfterInit(
+    stPositionState := stSlot
+);
+fbPMPSConfig.CallAfterInit();
+AssertEquals_LREAL(
+    Expected := 2,
+    Actual := stSlot.fDelta,
+    Delta := 1E-9,
+    Message := 'The device default must stay when the program sets no tolerance'
+);
+stSlot.fDelta := 0;
+fbPMPSConfig.CallAfterInit();
+fbDeviceConfig.CallAfterInit(
+    stPositionState := stSlot
+);
+AssertEquals_LREAL(
+    Expected := 2,
+    Actual := stSlot.fDelta,
+    Delta := 1E-9,
+    Message := 'The device default must stay in the other order too'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenEncoderTemplateToleranceThenItWins" Id="{4e218b7a-2b4d-42b4-ae6b-55740c78a7b0}">
+      <Declaration><![CDATA[(* FB_CC_StatePMPSEncConfig carries a non-zero stDefault.fDelta the same way, so
+   tmo MR4K4 can give each coating its own tolerance (4.187 here). *)
+METHOD PRIVATE GivenEncoderTemplateToleranceThenItWins
+VAR
+    stSlot : ST_PositionState;
+    stDefault : ST_PositionState := (
+        fDelta := 4.187,
+        bMoveOk := TRUE,
+        bValid := TRUE,
+        bUseRawCounts := TRUE
+    );
+    fbEncConfig : FB_CC_StatePMPSEncConfig(
+        stPositionState := stSlot,
+        stDefault := stDefault,
+        nEncoderCount := 6727471,
+        sPmpsState := 'MR4K4:KBO-B4C'
+    );
+    fbDeviceConfig : FB_CC_InternalStateConfig(
+        stPositionState := stSlot,
+        sName := 'B4C',
+        fDelta := 0.1
+    );
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+// Clear what the automatic CallAfterInit wrote, then run the device configurator first.
+stSlot.fDelta := 0;
+fbDeviceConfig.CallAfterInit(
+    stPositionState := stSlot
+);
+fbEncConfig.CallAfterInit();
+AssertEquals_LREAL(
+    Expected := 4.187,
+    Actual := stSlot.fDelta,
+    Delta := 1E-9,
+    Message := 'The program tolerance must replace the device default'
+);
+AssertEquals_UDINT(
+    Expected := 6727471,
+    Actual := stSlot.nEncoderCount,
+    Message := 'The encoder count must come from the declaration'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

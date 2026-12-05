@@ -1,0 +1,132 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_SLITS_OFFSETTest" Id="{59b3da62-7aa5-4cad-8b88-d38cdeb75a05}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Tests for FB_SLITS_OFFSET against the tmo-optics SL2K4 copy of FB_SLITS on
+   master (aperture offsets 5, center offsets -1). Expected values come from the
+   formulas of that copy. Logic only: the blade motors are not ticked and stay
+   at 0. *)
+FUNCTION_BLOCK FB_SLITS_OFFSETTest EXTENDS FB_TestSuite
+VAR
+    axRef : ARRAY[1..4] OF AXIS_REF;
+
+    fbPDS : LCLS_Tc_DevAbs.FB_PersistentDataStorage;
+
+    afbMotor : ARRAY[1..4] OF FB_MotionStageNC[
+        (AxisRef := axRef[E_SlitsBlade.TOP],    iPersistentDataStorage := fbPDS, sName := 'Top'),
+        (AxisRef := axRef[E_SlitsBlade.BOTTOM], iPersistentDataStorage := fbPDS, sName := 'Bottom'),
+        (AxisRef := axRef[E_SlitsBlade.NORTH],  iPersistentDataStorage := fbPDS, sName := 'North'),
+        (AxisRef := axRef[E_SlitsBlade.SOUTH],  iPersistentDataStorage := fbPDS, sName := 'South')
+    ];
+
+    aiMotionStage : ARRAY[1..4] OF I_MotionStage := [
+        afbMotor[E_SlitsBlade.TOP],
+        afbMotor[E_SlitsBlade.BOTTOM],
+        afbMotor[E_SlitsBlade.NORTH],
+        afbMotor[E_SlitsBlade.SOUTH]
+    ];
+
+    fbFFHWO : FB_HardwareFFOutput;
+
+    bBridgeOK : BOOL := TRUE;
+
+    fbSlitsOffset : FB_SLITS_OFFSET(
+        aiMotionStage := aiMotionStage,
+        fbFFHWO       := fbFFHWO,
+        sDeviceName   := 'SL2K4:SCATTER',
+        bBridgeOK     := bBridgeOK
+    );
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[TestOffsetTargets();
+TestOffsetReadbacks();
+]]></ST>
+    </Implementation>
+    <Method Name="TestOffsetTargets" Id="{f5ffe865-89e7-4b4f-9ef1-16cc4ee44df5}">
+      <Declaration><![CDATA[(* A gap of 10 x 8 centered on (2, 1) gives the blade targets of the SL2K4
+   copy, for example North = (10 - 5) / 2 + (2 - (-1)) = 5.5. The request goes
+   through the FB body, so the test also shows that the body runs the
+   M_CalculatePositions override. *)
+METHOD TestOffsetTargets
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('TestSlitsOffsetTargets');
+fbSlitsOffset.SetApertureRequest(
+    ApertureSizeX := 10.0,
+    ApertureSizeY := 8.0,
+    CenterX       := 2.0,
+    CenterY       := 1.0
+);
+fbSlitsOffset(
+    bMoveOk := FALSE
+);
+AssertEquals_LREAL(
+    Expected := 5.5,
+    Actual   := fbSlitsOffset.fPosNorthBlade,
+    Delta    := 1E-6,
+    Message  := 'North target with offsets'
+);
+AssertEquals_LREAL(
+    Expected := 0.5,
+    Actual   := fbSlitsOffset.fPosSouthBlade,
+    Delta    := 1E-6,
+    Message  := 'South target with offsets'
+);
+AssertEquals_LREAL(
+    Expected := 3.5,
+    Actual   := fbSlitsOffset.fPosTopBlade,
+    Delta    := 1E-6,
+    Message  := 'Top target with offsets'
+);
+AssertEquals_LREAL(
+    Expected := 0.5,
+    Actual   := fbSlitsOffset.fPosBottomBlade,
+    Delta    := 1E-6,
+    Message  := 'Bottom target with offsets'
+);
+fbSlitsOffset.ExecuteMotionX := FALSE;
+fbSlitsOffset.ExecuteMotionY := FALSE;
+TEST_FINISHED();
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="TestOffsetReadbacks" Id="{3bed9460-b5aa-4b66-83b2-1969472f5248}">
+      <Declaration><![CDATA[(* With all four blades at 0, the readbacks are the offsets alone: gap 5 on
+   both axes and center -1 on both axes, as in the SL2K4 copy. *)
+METHOD TestOffsetReadbacks
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('TestSlitsOffsetReadbacks');
+fbSlitsOffset.M_CalculatePositions();
+AssertEquals_REAL(
+    Expected := 5.0,
+    Actual   := fbSlitsOffset.rActApertureSizeX,
+    Delta    := 1E-6,
+    Message  := 'X gap readback adds the aperture offset'
+);
+AssertEquals_REAL(
+    Expected := 5.0,
+    Actual   := fbSlitsOffset.rActApertureSizeY,
+    Delta    := 1E-6,
+    Message  := 'Y gap readback adds the aperture offset'
+);
+AssertEquals_REAL(
+    Expected := -1.0,
+    Actual   := fbSlitsOffset.rActCenterX,
+    Delta    := 1E-6,
+    Message  := 'X center readback adds the center offset'
+);
+AssertEquals_REAL(
+    Expected := -1.0,
+    Actual   := fbSlitsOffset.rActCenterY,
+    Delta    := 1E-6,
+    Message  := 'Y center readback adds the center offset'
+);
+fbSlitsOffset.ExecuteMotionX := FALSE;
+fbSlitsOffset.ExecuteMotionY := FALSE;
+TEST_FINISHED();
+]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

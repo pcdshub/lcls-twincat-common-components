@@ -9,10 +9,15 @@
     Performs a one-shot direct write of the slot from CallAfterInit:
     copies the caller's stDefault baseline for the safety-relevant
     fields (bMoveOk, bValid, bUseRawCounts, bLocked, nEncoderCount),
-    then overlays fPosition and stPMPS.sPmpsState. sName and fDelta
-    are deliberately NOT touched here: they are owned by the device
-    FB's FB_CC_InternalStateConfig array, so the two helpers' writes
-    do not overlap and their CallAfterInit ordering is irrelevant.
+    then overlays fPosition and stPMPS.sPmpsState.
+
+    sName belongs to the device FB's FB_CC_InternalStateConfig array.
+    fDelta is shared: a non-zero stDefault.fDelta is the program's
+    tolerance for every state and is written here, as the legacy
+    FB_StateSetupHelper template did (lfe PF2L0 uses 0.5). A zero
+    stDefault.fDelta leaves the slot alone, so the device default
+    applies. FB_CC_InternalStateConfig fills only a zero tolerance, so
+    the result is the same whichever CallAfterInit runs first.
 
     The FB body is empty; the inner FB_StateSetup is wired (refs +
     template preload) at init purely as a defensive backstop, so that
@@ -43,11 +48,7 @@ END_VAR
       <ST><![CDATA[]]></ST>
     </Implementation>
     <Method Name="CallAfterInit" Id="{6f8b2e10-3c5d-4a7f-9b14-8d0e1f4c2b55}">
-      <Declaration><![CDATA[(* Re-binds the inner FB_StateSetup's REFs after FB_Init (defensive),
-   then performs a one-shot write of the slot: safety/baseline fields
-   from stDefault and fPosition / sPmpsState overlay. sName and fDelta
-   are owned by FB_CC_InternalStateConfig. *)
-{attribute 'call_after_init'}
+      <Declaration><![CDATA[{attribute 'call_after_init'}
 METHOD CallAfterInit
 VAR_INPUT
 END_VAR]]></Declaration>
@@ -64,6 +65,10 @@ IF __ISVALIDREF(THIS^.stPositionState) AND __ISVALIDREF(THIS^.stDefault) THEN
     THIS^.stPositionState.bUseRawCounts := THIS^.stDefault.bUseRawCounts;
     THIS^.stPositionState.bLocked       := THIS^.stDefault.bLocked;
     THIS^.stPositionState.nEncoderCount := THIS^.stDefault.nEncoderCount;
+    // A zero template tolerance leaves the device default in place.
+    IF THIS^.stDefault.fDelta <> 0 THEN
+        THIS^.stPositionState.fDelta := THIS^.stDefault.fDelta;
+    END_IF
 
     THIS^.stPositionState.fPosition         := THIS^.fPosition;
     THIS^.stPositionState.stPMPS.sPmpsState := THIS^.sPmpsState;
@@ -71,9 +76,7 @@ END_IF]]></ST>
       </Implementation>
     </Method>
     <Method Name="FB_Init" Id="{6f8b2e10-3c5d-4a7f-9b14-8d0e1f4c2b54}">
-      <Declaration><![CDATA[(* Stores the slot reference, the device-common stDefault template
-   REF, plus the per-install fPosition + sPmpsState at instantiation. *)
-METHOD FB_Init : BOOL
+      <Declaration><![CDATA[METHOD FB_Init : BOOL
 VAR_INPUT
     bInitRetains    : BOOL;
     bInCopyCode     : BOOL;

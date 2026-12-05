@@ -1,18 +1,30 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_XPIM" Id="{aa9f645d-c463-4c9e-8962-8aa3b3b2b9c3}" SpecialFunc="None">
-    <Declaration><![CDATA[(* XTES Profile Imager (XPIM): thin ND-framework state-mover wrapper.
-   Y mover via FB_PositionStatePMPSND (states OUT, YAG, DIAMOND, RETICLE),
-   plus a tick site for the serial filter wheel, Opal camera power, LED
-   (state-gated) and flow switch. Caller-owned deps, incl. EL6 serial buffers,
-   injected via FB_Init REFERENCE TO and forwarded to fbStates each cycle. *)
+    <Declaration><![CDATA[(* XTES Profile Imager (XPIM) with the library state enum E_XPIM_States:
+   FB_XPIM_Core plus the enum bridge, the per-state defaults, the LED, the
+   filter wheel, the Opal camera and the zoom and focus lens.
+
+   FB_Init repeats the core inputs, then takes the EL6 buffers and the zoom and
+   focus stages, and binds the bridge. An FB that nests an FB_XPIM calls
+   CallAfterInitXPIM from its own CallAfterInit.
+
+   The lens stages belong to the caller, which declares and ticks them. This FB
+   only drives their limits, lock and homing settings each cycle (see
+   UpdateLens), through setters that leave the operator's bUserEnable alone. The Y stage settings (enable mode, the forced backward limit, since
+   the Y stage has no bottom switch) belong to the caller as for every ND
+   device.
+
+   IO to link:
+   - bZoomEndFwd, bZoomEndBwd, bFocusEndFwd, bFocusEndBwd: the lens limit
+     switches, which are normally open.
+   - fbOpal.bOpalPower: the camera power output.
+   - fbLED.bLedPower: the LED power output.
+   - fbFlowSwitch.bFlowOk: the flow switch input, if present.
+*)
 {attribute 'call_after_init'}
-FUNCTION_BLOCK FB_XPIM
+FUNCTION_BLOCK FB_XPIM EXTENDS FB_XPIM_Core
 VAR
-    (* State-enum bridge bound to FB_PositionStatePMPSND's REFERENCE TO
-       UINT param via the shared UINT base. EPICS owns it through the
-       pytmc pragma; PLC code must go through the EnumSet property
-       instead of touching it directly. *)
     // Set this to a non-unknown value to request a new move.
     {attribute 'pytmc' := '
         pv: MMS:STATE:SET
@@ -20,71 +32,32 @@ VAR
     '}
     eEnumSet : E_XPIM_States;
 
-    {attribute 'pytmc' := 'pv: MFW'}
-    fbFilterWheel : FB_XPIM_FilterWheel;
+    {attribute 'pytmc' := 'pv: CIL'}
+    fbLED : FB_XPIM_LED;
 
     {attribute 'pytmc' := 'pv: CAM'}
     fbOpal : FB_XPIM_Opal;
 
-    {attribute 'pytmc' := 'pv: CIL'}
-    fbLED : FB_XPIM_LED;
+    (* EL6 serial terminal buffers, caller-owned and physically linked to the
+       EL6xxx terminal IO. Passed to FB_XPIM_FilterWheel each cycle. *)
+    {attribute 'no_copy'}
+    stEl6In  : REFERENCE TO EL6inData22b;
+    {attribute 'no_copy'}
+    stEl6Out : REFERENCE TO EL6outData22b;
 
-    {attribute 'pytmc' := 'pv: FSW'}
-    fbFlowSwitch : FB_XTES_Flowswitch;
-
-    (* REFERENCE TO backing fields populated by FB_Init.*)
-    {attribute 'no_copy'}
-    aiMotionStage         : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS] OF I_MotionStage;
-    {attribute 'no_copy'}
-    astPositionState      : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS]
-                                            OF ARRAY[1..GeneralConstants.MAX_STATES] OF ST_PositionState;
-    {attribute 'no_copy'}
-    fbFFHWO               : REFERENCE TO FB_HardwareFFOutput;
-    {attribute 'no_copy'}
-    fbArbiter             : REFERENCE TO FB_Arbiter;
-    sDeviceName           : STRING;
-    sTransitionKey        : STRING;
-    bEnableMotion         : BOOL := TRUE;
-    bEnableBeamParams     : BOOL;
-    bEnablePositionLimits : BOOL;
-    bReadDBNow            : BOOL;
-    {attribute 'no_copy'}
-    bFileReaderBusy       : REFERENCE TO BOOL;
-    {attribute 'no_copy'}
-    bFileReaderError      : REFERENCE TO BOOL;
-
-    fbStates : FB_PositionStatePMPSND(
-        aiMotionStage         := aiMotionStage,
-        astPositionState      := astPositionState,
-        nActiveMotorCount     := 1,
-        eEnumSet              := eEnumSet,
-        eEnumGet              := eEnumGet,
-        bEnableMotion         := bEnableMotion,
-        eMotionRequestPolicy  := E_MotionRequestPolicy.INTERRUPT,
-        bEnableBeamParams     := bEnableBeamParams,
-        bEnablePositionLimits := bEnablePositionLimits,
-        bReadDBNow            := bReadDBNow,
-        bFileReaderBusy       := bFileReaderBusy,
-        bFileReaderError      := bFileReaderError,
-        fbFFHWO               := fbFFHWO,
-        fbArbiter             := fbArbiter,
-        sDeviceName           := sDeviceName,
-        sTransitionKey        := sTransitionKey
+    {attribute 'pytmc' := 'pv: MFW'}
+    fbFilterWheel : FB_XPIM_FilterWheel(
+        stIn_EL6  := stEl6In,
+        stOut_EL6 := stEl6Out
     );
 
-    (* EL6 serial terminal buffers, caller-owned and physically linked
-       to the EL6xxx terminal IO. Passed through to FB_XPIM_FilterWheel
-       via VAR_IN_OUT each cycle. *)
-    {attribute 'no_copy'}
-    stEl6In               : REFERENCE TO EL6inData22b;
-    {attribute 'no_copy'}
-    stEl6Out              : REFERENCE TO EL6outData22b;
+    // Zoom and focus lens stages, caller-owned and ticked by the caller.
+    iZoomStage  : I_MotionStage;
+    iFocusStage : I_MotionStage;
+    // TRUE once UpdateLens has applied the settings it writes only once.
+    bLensInit   : BOOL;
 
-    (* One configurator per XPIM state. Writes the per-state sName and
-       fDelta. Ticked cyclically in the body AFTER fbStates so its
-       writes win over the template baseline FB_StateSetup applied via
-       FB_CC_StatePMPSConfig. Idempotent once
-       stPositionState.bUpdated trips. *)
+    // One configurator per XPIM state.
     afbStateDefaults : ARRAY[1..4] OF FB_CC_InternalStateConfig[
         (stPositionState := astPositionState[1][E_XPIM_States.OUT],
          sName           := 'OUT',
@@ -99,8 +72,6 @@ VAR
          sName           := 'RETICLE',
          fDelta          := FDELTA_DEFAULT)
     ];
-
-    i : UINT;
 END_VAR
 VAR_OUTPUT
     // The current position state as an enum.
@@ -109,91 +80,130 @@ VAR_OUTPUT
         io: i
     '}
     eEnumGet: E_XPIM_States;
-    // The PMPS database lookup associated with the current position state.
-    stDbStateParams: ST_DbStateParams;
 END_VAR
+VAR_INPUT
+    // While TRUE, the zoom motor cannot be moved.
+    {attribute 'pytmc' := '
+        pv: CLZ:LOCK
+        io: io
+        field: ZNAM Unlocked
+        field: ONAM Locked
+    '}
+    bZoomLock : BOOL;
 
-VAR CONSTANT
-    (* XPIM-wide default tolerance for state in-position detection,
-       applied per-state by afbStateDefaults. *)
-    FDELTA_DEFAULT : LREAL := 2;
+    // While TRUE, the focus motor cannot be moved.
+    {attribute 'pytmc' := '
+        pv: CLF:LOCK
+        io: io
+        field: ZNAM Unlocked
+        field: ONAM Locked
+    '}
+    bFocusLock : BOOL;
+
+    // Zoom forward limit switch, normally open: TRUE at the limit.
+    bZoomEndFwd AT %I* : BOOL;
+    // Zoom backward limit switch, normally open: TRUE at the limit.
+    bZoomEndBwd AT %I* : BOOL;
+    // Focus forward limit switch, normally open: TRUE at the limit.
+    bFocusEndFwd AT %I* : BOOL;
+    // Focus backward limit switch, normally open: TRUE at the limit.
+    bFocusEndBwd AT %I* : BOOL;
 END_VAR]]></Declaration>
     <Implementation>
-      <ST><![CDATA[IF NOT __ISVALIDREF(aiMotionStage)
-   OR NOT __ISVALIDREF(astPositionState)
-   OR NOT __ISVALIDREF(fbFFHWO)
-   OR NOT __ISVALIDREF(fbArbiter)
+      <ST><![CDATA[IF NOT THIS^.ReferencesValid()
    OR NOT __ISVALIDREF(stEl6In)
    OR NOT __ISVALIDREF(stEl6Out) THEN
     RETURN;
 END_IF
 
-(* Device-side per-state defaults (afbStateDefaults) are written
-   once in FB_CC_InternalStateConfig.CallAfterInit; no cyclic tick. *)
-fbStates(stDbStateParams=> stDbStateParams);
+SUPER^();
 
-(* Serial filter wheel: bExecute := TRUE keeps the comm state machine
-   running continuously. *)
 fbFilterWheel(
-    bExecute  := TRUE,
-    stIn_EL6  := stEl6In,
-    stOut_EL6 := stEl6Out
+    bExecute := TRUE
+);
+fbOpal();
+fbLED(
+    enumXPIM := eEnumGet
 );
 
-fbOpal();
-fbLED(enumXPIM := eEnumGet);
-fbFlowSwitch();]]></ST>
+UpdateLens();]]></ST>
     </Implementation>
-    <Method Name="CallAfterInit" Id="{aa9f645e-c463-4c9e-8962-8aa3b3b2b9c4}">
-      <Declaration><![CDATA[(* Auto-fired after FB_Init. fbStates' inline-init ran first and
-   forwarded nil refs, so this re-supplies the now-valid refs via
-   fbStates.CallAfterInitStateMover / CallAfterInitPMPS and writes the
-   per-state device defaults. *)
-{attribute 'call_after_init'}
-METHOD CallAfterInit
+    <Method Name="ApplyLensSettings" Id="{43b76085-d3fd-4090-9e89-d4508ca29b97}">
+      <Declaration><![CDATA[(* Applies one lens stage's settings for UpdateLens. Does nothing without a
+   stage. SetLimits also writes the home sensor, so it gets the value the stage
+   already holds: a linked home switch (kfe IM1K0, IM1K4) keeps reporting its
+   state, as in CC 3.3.0, and an unlinked one stays FALSE. The lens homes on its
+   low limit either way. *)
+METHOD PRIVATE ApplyLensSettings
+VAR_INPUT
+    iStage   : I_MotionStage;
+    // Normally-open forward limit switch, TRUE at the limit.
+    bEndFwd  : BOOL;
+    // Normally-open backward limit switch, TRUE at the limit.
+    bEndBwd  : BOOL;
+    // TRUE while the lens is locked.
+    bLock    : BOOL;
+    // Text a move request shows while the lens is locked.
+    sLockMsg : STRING(255);
+    // TRUE on the first call, to set the enable mode once.
+    bInitial : BOOL;
+END_VAR
+VAR
+    bHome     : BOOL;
+    eHomeMode : E_EpicsHomeCmd;
+    stCmd     : REFERENCE TO ST_MotionCommand;
+END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[afbStateDefaults[1].CallAfterInit(stPositionState := THIS^.astPositionState[1][E_XPIM_States.OUT]);
-afbStateDefaults[2].CallAfterInit(stPositionState := THIS^.astPositionState[1][E_XPIM_States.YAG]);
-afbStateDefaults[3].CallAfterInit(stPositionState := THIS^.astPositionState[1][E_XPIM_States.DIAMOND]);
-afbStateDefaults[4].CallAfterInit(stPositionState := THIS^.astPositionState[1][E_XPIM_States.RETICLE]);
+        <ST><![CDATA[IF iStage = 0 THEN
+    RETURN;
+END_IF
 
-THIS^.fbStates.CallAfterInitStateMover(
-    aiMotionStage         := aiMotionStage,
-    astPositionState      := astPositionState,
-    nActiveMotorCount     := 1,
-    eEnumSet              := eEnumSet,
-    eEnumGet              := eEnumGet,
-    bEnableMotion         := bEnableMotion,
-    eMotionRequestPolicy  := E_MotionRequestPolicy.INTERRUPT,
+IF bInitial THEN
+    iStage.EnableMode := E_StageEnableMode.DURING_MOTION;
+END_IF
+
+bHome := iStage.HomeLimit;
+iStage.SetLimits(
+    LimBackward := NOT bEndBwd,
+    LimForward  := NOT bEndFwd,
+    LimHome     := bHome
+);
+iStage.SetHardwareEnable(
+    HardwareEnable := TRUE
+);
+iStage.SetMoveLock(
+    Locked  := bLock,
+    Message := sLockMsg
 );
 
-THIS^.fbStates.CallAfterInitPMPS(
-    aiMotionStage         := aiMotionStage,
-    astPositionState      := astPositionState,
-    bEnableBeamParams     := bEnableBeamParams,
-    bEnablePositionLimits := bEnablePositionLimits,
-    bReadDBNow            := bReadDBNow,
-    bFileReaderBusy       := bFileReaderBusy,
-    bFileReaderError      := bFileReaderError,
-    fbFFHWO               := fbFFHWO,
-    fbArbiter             := fbArbiter,
-    sDeviceName           := sDeviceName,
-    sTransitionKey        := sTransitionKey
-);
+eHomeMode := iStage.HomeMode;
+IF eHomeMode <> E_EpicsHomeCmd.LOW_LIMIT THEN
+    iStage.HomeMode := E_EpicsHomeCmd.LOW_LIMIT;
+END_IF
+
+stCmd REF= iStage.MotionCmd;
+IF __ISVALIDREF(stCmd) THEN
+    stCmd.fHomePosition := 0;
+END_IF
 ]]></ST>
       </Implementation>
     </Method>
-    <Method Name="FB_init" Id="{aa9f645f-c463-4c9e-8962-8aa3b3b2b9c5}">
-      <Declaration><![CDATA[(* Stores FB_Init inputs into instance fields; every non-value input is
-   REFERENCE TO, REF= bound for the FB lifetime. fbStates inline-init
-   captured these params at construction, so this records the same refs
-   on THIS^ for body use and live caller writes. *)
-{attribute 'analysis' := '-33'}
-METHOD FB_Init : BOOL
+    <Method Name="CallAfterInit" Id="{b4fb382e-2ad5-49fa-b065-5df93345a364}">
+      <Declaration><![CDATA[{attribute 'call_after_init'}
+METHOD CallAfterInit
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[SUPER^.eEnumSetRef REF= THIS^.eEnumSet;
+SUPER^.eEnumGetRef REF= THIS^.eEnumGet;
+
+THIS^.InitStateDefaults();
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="CallAfterInitXPIM" Id="{7bc0c29e-2d18-4e8c-bed0-6028e9258f76}">
+      <Declaration><![CDATA[METHOD CallAfterInitXPIM
 VAR_INPUT
-    bInitRetains           : BOOL;
-    bInCopyCode            : BOOL;
     aiMotionStage          : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS] OF I_MotionStage;
     astPositionState       : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS]
                                             OF ARRAY[1..GeneralConstants.MAX_STATES] OF ST_PositionState;
@@ -208,22 +218,37 @@ VAR_INPUT
     bFileReaderError       : REFERENCE TO BOOL;
     stEl6In                : REFERENCE TO EL6inData22b;
     stEl6Out               : REFERENCE TO EL6outData22b;
-
-END_VAR]]></Declaration>
+    iZoomStage             : I_MotionStage;
+    iFocusStage            : I_MotionStage;
+END_VAR
+]]></Declaration>
       <Implementation>
-        <ST><![CDATA[THIS^.aiMotionStage    REF= aiMotionStage;
-THIS^.astPositionState REF= astPositionState;
-THIS^.fbFFHWO          REF= fbFFHWO;
-THIS^.fbArbiter        REF= fbArbiter;
-THIS^.sDeviceName      := sDeviceName;
-THIS^.sTransitionKey   := sTransitionKey;
-THIS^.bEnableBeamParams     := bEnableBeamParams;
-THIS^.bEnablePositionLimits := bEnablePositionLimits;
-THIS^.bReadDBNow            := bReadDBNow;
-THIS^.bFileReaderBusy       REF= bFileReaderBusy;
-THIS^.bFileReaderError      REF= bFileReaderError;
-THIS^.stEl6In          REF= stEl6In;
-THIS^.stEl6Out         REF= stEl6Out;]]></ST>
+        <ST><![CDATA[SUPER^.aiMotionStage         REF= aiMotionStage;
+SUPER^.astPositionState      REF= astPositionState;
+SUPER^.fbFFHWO               REF= fbFFHWO;
+SUPER^.fbArbiter             REF= fbArbiter;
+SUPER^.sDeviceName           := sDeviceName;
+SUPER^.sTransitionKey        := sTransitionKey;
+SUPER^.bEnableBeamParams     := bEnableBeamParams;
+SUPER^.bEnablePositionLimits := bEnablePositionLimits;
+SUPER^.bReadDBNow            := bReadDBNow;
+SUPER^.bFileReaderBusy       REF= bFileReaderBusy;
+SUPER^.bFileReaderError      REF= bFileReaderError;
+THIS^.stEl6In                REF= stEl6In;
+THIS^.stEl6Out               REF= stEl6Out;
+THIS^.iZoomStage            := iZoomStage;
+THIS^.iFocusStage           := iFocusStage;
+THIS^.fbFilterWheel.CallAfterInitFilterWheel(
+    stIn_EL6  := stEl6In,
+    stOut_EL6 := stEl6Out
+);
+
+SUPER^.eEnumSetRef REF= THIS^.eEnumSet;
+SUPER^.eEnumGetRef REF= THIS^.eEnumGet;
+//
+THIS^.InitStateDefaults();
+SUPER^.CallAfterInitCore();
+]]></ST>
       </Implementation>
     </Method>
     <Property Name="EnumGet" Id="{e9fb9851-7f70-4da2-840a-b85ea1cf0c38}">
@@ -259,5 +284,104 @@ END_VAR
         </Implementation>
       </Set>
     </Property>
+    <Method Name="FB_Init" Id="{384603da-71d8-47c3-a915-1354118b9c6e}">
+      <Declaration><![CDATA[{attribute 'analysis' := '-33'}
+METHOD FB_Init : BOOL
+VAR_INPUT
+    bInitRetains           : BOOL;
+    bInCopyCode            : BOOL;
+    aiMotionStage          : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS] OF I_MotionStage;
+    astPositionState       : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS]
+                                            OF ARRAY[1..GeneralConstants.MAX_STATES] OF ST_PositionState;
+    fbFFHWO                : REFERENCE TO FB_HardwareFFOutput;
+    fbArbiter              : REFERENCE TO FB_Arbiter;
+    sDeviceName            : STRING;
+    sTransitionKey         : STRING;
+    bEnableBeamParams      : BOOL;
+    bEnablePositionLimits  : BOOL;
+    bReadDBNow             : BOOL;
+    bFileReaderBusy        : REFERENCE TO BOOL;
+    bFileReaderError       : REFERENCE TO BOOL;
+    stEl6In                : REFERENCE TO EL6inData22b;
+    stEl6Out               : REFERENCE TO EL6outData22b;
+    iZoomStage             : I_MotionStage;
+    iFocusStage            : I_MotionStage;
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^.CallAfterInitXPIM(
+    aiMotionStage         := aiMotionStage,
+    astPositionState      := astPositionState,
+    fbFFHWO               := fbFFHWO,
+    fbArbiter             := fbArbiter,
+    sDeviceName           := sDeviceName,
+    sTransitionKey        := sTransitionKey,
+    bEnableBeamParams     := bEnableBeamParams,
+    bEnablePositionLimits := bEnablePositionLimits,
+    bReadDBNow            := bReadDBNow,
+    bFileReaderBusy       := bFileReaderBusy,
+    bFileReaderError      := bFileReaderError,
+    stEl6In               := stEl6In,
+    stEl6Out              := stEl6Out,
+    iZoomStage            := iZoomStage,
+    iFocusStage           := iFocusStage
+);]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="InitStateDefaults" Id="{561cfa4f-3353-432e-9318-407293f754b4}">
+      <Declaration><![CDATA[METHOD PROTECTED InitStateDefaults
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF NOT __ISVALIDREF(THIS^.astPositionState) THEN
+    RETURN;
+END_IF
+
+afbStateDefaults[1].CallAfterInit(
+    stPositionState := THIS^.astPositionState[1][E_XPIM_States.OUT]
+);
+afbStateDefaults[2].CallAfterInit(
+    stPositionState := THIS^.astPositionState[1][E_XPIM_States.YAG]
+);
+afbStateDefaults[3].CallAfterInit(
+    stPositionState := THIS^.astPositionState[1][E_XPIM_States.DIAMOND]
+);
+afbStateDefaults[4].CallAfterInit(
+    stPositionState := THIS^.astPositionState[1][E_XPIM_States.RETICLE]
+);
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="UpdateLens" Id="{d1bffc93-787f-40ac-8f31-9575be8ca18f}">
+      <Declaration><![CDATA[(* Drives the zoom and focus stages: inverted normally-open limits,
+   hardware enable on, homing to the low limit at position 0, and enable mode DURING_MOTION.
+   The 3.12 block re-applied the limits, the enable, the home mode and the home position every scan, so an
+   EPICS edit of the home settings did not stick; this does the same. It set the enable mode once, and so does this.
+
+   A locked lens keeps its power off, and a move request on it fails with
+   'Zoom lens is locked!' or 'Focus lens is locked!', latched until a reset,
+   as in 3.12. The stage move lock does this (SetMoveLock).
+*)
+METHOD PROTECTED UpdateLens
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[ApplyLensSettings(
+    iStage   := iZoomStage,
+    bEndFwd  := bZoomEndFwd,
+    bEndBwd  := bZoomEndBwd,
+    bLock    := bZoomLock,
+    sLockMsg := 'Zoom lens is locked!',
+    bInitial := NOT bLensInit
+);
+ApplyLensSettings(
+    iStage   := iFocusStage,
+    bEndFwd  := bFocusEndFwd,
+    bEndBwd  := bFocusEndBwd,
+    bLock    := bFocusLock,
+    sLockMsg := 'Focus lens is locked!',
+    bInitial := NOT bLensInit
+);
+bLensInit := TRUE;
+]]></ST>
+      </Implementation>
+    </Method>
   </POU>
 </TcPlcObject>

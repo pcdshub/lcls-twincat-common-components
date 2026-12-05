@@ -1,0 +1,20 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="ST_DeviceAuxContext" Id="{1a608b23-0110-4891-8f32-215b14951204}">
+    <Declaration><![CDATA[(* What a state device core hands its auxiliary parts (I_DeviceAux) every scan,
+   after its state mover. *)
+TYPE ST_DeviceAuxContext :
+STRUCT
+    // Device name for the PMPS DB and the fast fault registration.
+    sDeviceName    : STRING;
+    // Current state as a number: 0 is Unknown, 1 is OUT, then the device states.
+    nState         : UINT;
+    // Reactive temperature threshold of the current state, from the PMPS DB.
+    fTempThreshold : REAL;
+    // NC axis state of the state motor (Axis.NcToPlc.AxisState).
+    nAxisState     : DWORD;
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

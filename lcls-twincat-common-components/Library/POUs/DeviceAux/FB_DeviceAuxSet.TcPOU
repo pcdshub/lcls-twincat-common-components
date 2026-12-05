@@ -1,0 +1,82 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_DeviceAuxSet" Id="{a6ad57f4-3198-4821-a543-06b765fbb2d6}" SpecialFunc="None">
+    <Declaration><![CDATA[(* The optional auxiliary parts of a state device, at most eight. The device core
+   composes one, its AddAux method forwards to Attach, and its body calls UpdateAll
+   after the state mover. Attach ignores a missing part and a part already in the
+   list, so calling it twice is harmless.
+*)
+FUNCTION_BLOCK FB_DeviceAuxSet IMPLEMENTS I_DeviceAuxSet
+VAR
+    aiAux  : ARRAY[1..8] OF I_DeviceAux;
+    nCount : UINT;
+END_VAR
+VAR CONSTANT
+    // Size of aiAux.
+    nMaxAux : UINT := 8;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[]]></ST>
+    </Implementation>
+    <Method Name="Attach" Id="{a4860ece-25db-40a7-b055-73e89ecf168a}">
+      <Declaration><![CDATA[(* Adds a part. FALSE for a missing part or a full list; TRUE when the part is
+   in the list afterwards, including when it already was. *)
+METHOD Attach : BOOL
+VAR_INPUT
+    iAux : I_DeviceAux;
+END_VAR
+VAR
+    i : UINT;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF iAux = 0 THEN
+    Attach := FALSE;
+    RETURN;
+END_IF
+FOR i := 1 TO nCount DO
+    IF aiAux[i] = iAux THEN
+        Attach := TRUE;
+        RETURN;
+    END_IF
+END_FOR
+IF nCount >= nMaxAux THEN
+    Attach := FALSE;
+    RETURN;
+END_IF
+nCount := nCount + 1;
+aiAux[nCount] := iAux;
+Attach := TRUE;]]></ST>
+      </Implementation>
+    </Method>
+    <Property Name="Count" Id="{1faf5cf5-c4ba-4728-8554-8b94c9697575}">
+      <Declaration><![CDATA[(* Number of parts in the list. *)
+PROPERTY Count : UINT]]></Declaration>
+      <Get Name="Get" Id="{54db7eff-4ba9-470a-a9da-557c65082063}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[Count := nCount;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Method Name="UpdateAll" Id="{955705e9-7d74-48fe-94c0-c6ebd42ca7a6}">
+      <Declaration><![CDATA[(* Updates every part, in the order they were added. *)
+METHOD UpdateAll
+VAR_INPUT
+    stContext : ST_DeviceAuxContext;
+END_VAR
+VAR
+    i : UINT;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[FOR i := 1 TO nCount DO
+    aiAux[i].Update(
+        stContext := stContext
+    );
+END_FOR]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

@@ -1,0 +1,187 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_Coating_States_B4C_Rh" Id="{2b04253c-aa3a-4036-9aae-a95c4b1d94bc}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Two-coating mirror selector with PMPS, here with the B4C/Rh state enum E_B4C_Rh_CoatingStates:
+   FB_Coating_States_Core plus the enum bridge and the per-state defaults. Motion dynamics
+   (velocity, acceleration) are not applied by this FB; the caller sets them on
+   the motor. An FB that nests it calls CallAfterInitCoatingStates from its own
+   CallAfterInit.
+
+   The block adds no PV segment of its own: the caller's pragma gives the
+   whole prefix. An instance at pv MR1K2:SWITCH:COATING publishes
+   MR1K2:SWITCH:COATING:STATE:SET and :GET, beside the mover's STATE:ERR, BUSY,
+   DONE, RESET and PMPS:ARB:ENABLE, the names the rixs-optics coating movers
+   publish today. A caller that wants the MMS layout of the other devices puts
+   :MMS at the end of its own prefix.
+*)
+{attribute 'call_after_init'}
+FUNCTION_BLOCK FB_Coating_States_B4C_Rh EXTENDS FB_Coating_States_Core
+VAR
+    // Set this to a non-unknown value to request a new move.
+    {attribute 'pytmc' := '
+        pv: STATE:SET
+        io: io
+    '}
+    eEnumSet : E_B4C_Rh_CoatingStates;
+
+    (* One configurator per coating state (B4C, Rh). *)
+    afbStateDefaults : ARRAY[1..2] OF FB_CC_InternalStateConfig[
+        (stPositionState := astPositionState[1][E_B4C_Rh_CoatingStates.B4C],
+         sName           := 'B4C',
+         fDelta          := FDELTA_DEFAULT),
+        (stPositionState := astPositionState[1][E_B4C_Rh_CoatingStates.Rh],
+         sName           := 'Rh',
+         fDelta          := FDELTA_DEFAULT)
+    ];
+END_VAR
+VAR_OUTPUT
+    // The current position state as an enum.
+    {attribute 'pytmc' := '
+        pv: STATE:GET
+        io: i
+    '}
+    eEnumGet: E_B4C_Rh_CoatingStates;
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[SUPER^();]]></ST>
+    </Implementation>
+    <Method Name="CallAfterInit" Id="{54577952-2869-4669-9ce5-987d8b3eb3c6}">
+      <Declaration><![CDATA[{attribute 'call_after_init'}
+METHOD CallAfterInit
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[SUPER^.eEnumSetRef REF= THIS^.eEnumSet;
+SUPER^.eEnumGetRef REF= THIS^.eEnumGet;
+
+THIS^.InitStateDefaults();
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="CallAfterInitCoatingStates" Id="{da731678-2285-4458-b989-c4876050fd70}">
+      <Declaration><![CDATA[METHOD CallAfterInitCoatingStates
+VAR_INPUT
+    aiMotionStage          : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS] OF I_MotionStage;
+    astPositionState       : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS]
+                                            OF ARRAY[1..GeneralConstants.MAX_STATES] OF ST_PositionState;
+    fbFFHWO                : REFERENCE TO FB_HardwareFFOutput;
+    fbArbiter              : REFERENCE TO FB_Arbiter;
+    sDeviceName            : STRING;
+    sTransitionKey         : STRING;
+    bEnableBeamParams      : BOOL;
+    bEnablePositionLimits  : BOOL;
+    bReadDBNow             : BOOL;
+    bFileReaderBusy        : REFERENCE TO BOOL;
+    bFileReaderError       : REFERENCE TO BOOL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[SUPER^.aiMotionStage         REF= aiMotionStage;
+SUPER^.astPositionState      REF= astPositionState;
+SUPER^.fbFFHWO               REF= fbFFHWO;
+SUPER^.fbArbiter             REF= fbArbiter;
+SUPER^.sDeviceName           := sDeviceName;
+SUPER^.sTransitionKey        := sTransitionKey;
+SUPER^.bEnableBeamParams     := bEnableBeamParams;
+SUPER^.bEnablePositionLimits := bEnablePositionLimits;
+SUPER^.bReadDBNow            := bReadDBNow;
+SUPER^.bFileReaderBusy       REF= bFileReaderBusy;
+SUPER^.bFileReaderError      REF= bFileReaderError;
+
+SUPER^.eEnumSetRef REF= THIS^.eEnumSet;
+SUPER^.eEnumGetRef REF= THIS^.eEnumGet;
+//
+THIS^.InitStateDefaults();
+SUPER^.CallAfterInitCore();
+]]></ST>
+      </Implementation>
+    </Method>
+    <Property Name="EnumGet" Id="{f0722dab-dd5c-4b61-8665-2cd13417ee92}">
+      <Declaration><![CDATA[PROPERTY EnumGet : E_B4C_Rh_CoatingStates]]></Declaration>
+      <Get Name="Get" Id="{6024d9a4-91f7-4d96-97f1-9ce614e858aa}">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[EnumGet := eEnumGet;]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+    <Property Name="EnumSet" Id="{0c6f48e6-88b0-4318-849d-bb89c78f85d8}">
+      <Declaration><![CDATA[PROPERTY EnumSet : E_B4C_Rh_CoatingStates]]></Declaration>
+      <Get Name="Get" Id="{5c7c1b29-cc5e-4c08-8281-c3b034c2d597}">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[EnumSet := eEnumSet;]]></ST>
+        </Implementation>
+      </Get>
+      <Set Name="Set" Id="{7ed876b7-71e2-44ba-acd1-8a253478ac5d}">
+        <Declaration><![CDATA[VAR
+END_VAR
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[eEnumSet := EnumSet;]]></ST>
+        </Implementation>
+      </Set>
+    </Property>
+    <Method Name="FB_Init" Id="{56ed3919-f906-4d37-9ec7-1e438ec93249}">
+      <Declaration><![CDATA[{attribute 'analysis' := '-33'}
+METHOD FB_Init : BOOL
+VAR_INPUT
+    bInitRetains           : BOOL;
+    bInCopyCode            : BOOL;
+    aiMotionStage          : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS] OF I_MotionStage;
+    astPositionState       : REFERENCE TO ARRAY[1..MotionConstants.MAX_STATE_MOTORS]
+                                            OF ARRAY[1..GeneralConstants.MAX_STATES] OF ST_PositionState;
+    fbFFHWO                : REFERENCE TO FB_HardwareFFOutput;
+    fbArbiter              : REFERENCE TO FB_Arbiter;
+    sDeviceName            : STRING;
+    sTransitionKey         : STRING;
+    bEnableBeamParams      : BOOL;
+    bEnablePositionLimits  : BOOL;
+    bReadDBNow             : BOOL;
+    bFileReaderBusy        : REFERENCE TO BOOL;
+    bFileReaderError       : REFERENCE TO BOOL;
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^.CallAfterInitCoatingStates(
+    aiMotionStage         := aiMotionStage,
+    astPositionState      := astPositionState,
+    fbFFHWO               := fbFFHWO,
+    fbArbiter             := fbArbiter,
+    sDeviceName           := sDeviceName,
+    sTransitionKey        := sTransitionKey,
+    bEnableBeamParams     := bEnableBeamParams,
+    bEnablePositionLimits := bEnablePositionLimits,
+    bReadDBNow            := bReadDBNow,
+    bFileReaderBusy       := bFileReaderBusy,
+    bFileReaderError      := bFileReaderError
+);]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="InitStateDefaults" Id="{f3b36e29-ba97-4623-b01d-5811d72dac0b}">
+      <Declaration><![CDATA[(* Full init of every state of astPositionState: gives it its name (sName) and
+   its in-position tolerance (fDelta, FDELTA_DEFAULT) by running afbStateDefaults. Returns
+   without writing while astPositionState is nil: a nested FB_Coating_States_B4C_Rh runs its own
+   CallAfterInit before its host has supplied the reference, and indexing a nil
+   reference yields an address that passes __ISVALIDREF but faults on the first
+   write.
+*)
+METHOD PROTECTED InitStateDefaults]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF NOT __ISVALIDREF(THIS^.astPositionState) THEN
+    RETURN;
+END_IF
+
+afbStateDefaults[1].CallAfterInit(
+    stPositionState := THIS^.astPositionState[1][E_B4C_Rh_CoatingStates.B4C]
+);
+afbStateDefaults[2].CallAfterInit(
+    stPositionState := THIS^.astPositionState[1][E_B4C_Rh_CoatingStates.Rh]
+);
+]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

@@ -1,0 +1,28 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <Itf Name="I_DeviceAuxSet" Id="{fde9351d-750f-4e3c-ae98-c2a255b185ea}">
+    <Declaration><![CDATA[(* A list of auxiliary parts that a device core updates together. *)
+INTERFACE I_DeviceAuxSet
+]]></Declaration>
+    <Method Name="Attach" Id="{4085e1f1-a9c0-4866-bb0a-7700efc6b3db}">
+      <Declaration><![CDATA[METHOD Attach : BOOL
+VAR_INPUT
+    iAux : I_DeviceAux;
+END_VAR
+]]></Declaration>
+    </Method>
+    <Method Name="UpdateAll" Id="{0916e7a1-b63d-47e5-93ee-ac1b9794b8f4}">
+      <Declaration><![CDATA[METHOD UpdateAll
+VAR_INPUT
+    stContext : ST_DeviceAuxContext;
+END_VAR
+]]></Declaration>
+    </Method>
+    <Property Name="Count" Id="{f5f575a1-b9b4-46c5-b03d-77e554edffac}">
+      <Declaration><![CDATA[PROPERTY Count : UINT]]></Declaration>
+      <Get Name="Get" Id="{31032f0c-1bb4-4212-a77a-1e30ff7917bd}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+  </Itf>
+</TcPlcObject>

@@ -1,0 +1,560 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_PneumaticCoreTest" Id="{d4c45ca2-0b7e-45de-bf78-6c2831012df3}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Tests of FB_PneumaticCore, the logic FB_PneumaticActuator and FB_MPA share: the position state,
+   Done and Busy, each setting (command mode, hold matching command, MPS rule, drop when seated) and
+   the timeout. Each test sets the inputs and calls the body, the way a block does. *)
+{attribute 'analysis' := '-33'}
+FUNCTION_BLOCK FB_PneumaticCoreTest EXTENDS FB_TestSuite
+VAR
+    fbSutTimeout : FB_PneumaticCore;
+    fbSutSeatDrop : FB_PneumaticCore;
+    fbSutSeatHold : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[GivenNewCoreThenDefaultsAreTheLegacyActuator();
+GivenLimitSwitchCombinationsThenStateIsDerived();
+GivenCommandBeforeFirstScanThenItIsCleared();
+GivenRetractCommandThenBusyUntilOutLimitSwitchThenDone();
+GivenCancelBothWhenBothCommandsThenBothAreCleared();
+GivenCancelBothWhenOppositeOutputWasOnThenNewCommandIsCleared();
+GivenLatestWinsWhenOppositeCommandRisesThenItReverses();
+GivenLatestWinsWhenBothRiseTogetherThenInsertWins();
+GivenNoHoldWhenRestingAtLimitSwitchThenOutputsStayOff();
+GivenHoldWhenRestingAtLimitSwitchThenItCommandsThatPosition();
+GivenAnyLimitRuleThenMpsOkAtEitherEnd();
+GivenCommandedLimitRuleThenMpsOkOnlyAtCommandedEnd();
+GivenDropWhenSeatedThenOutputDropsAfterSeatDuration();
+GivenOutputOnWithoutLimitSwitchThenTimeoutIsReported();]]></ST>
+    </Implementation>
+    <Method Name="GivenNewCoreThenDefaultsAreTheLegacyActuator" Id="{8d531c9f-9de5-4221-955a-aa347d717eef}">
+      <Declaration><![CDATA[(* A new core has the settings of the legacy FB_MotionPneumaticActuator. *)
+METHOD PRIVATE GivenNewCoreThenDefaultsAreTheLegacyActuator
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+AssertTrue(
+    Condition := fbSut.CommandMode = E_PneumaticCommandMode.CANCEL_BOTH,
+    Message := 'Default command mode must be CANCEL_BOTH'
+);
+AssertFalse(
+    Condition := fbSut.HoldMatchingCommand,
+    Message := 'Default must not hold the matching command'
+);
+AssertTrue(
+    Condition := fbSut.MpsRule = E_PneumaticMpsRule.AT_ANY_LIMIT,
+    Message := 'Default MPS rule must be AT_ANY_LIMIT'
+);
+AssertEquals_TIME(
+    Expected := T#10S,
+    Actual := fbSut.TimeoutDuration,
+    Message := 'Default timeout must be 10 s'
+);
+AssertEquals_TIME(
+    Expected := T#1S,
+    Actual := fbSut.SeatDuration,
+    Message := 'Default seat duration must be 1 s'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenLimitSwitchCombinationsThenStateIsDerived" Id="{021d6aee-cfd3-4b5e-bf99-455dc34939c2}">
+      <Declaration><![CDATA[(* Both active is INVALID, only out is RETRACTED, only in is INSERTED, neither is MOVING. *)
+METHOD PRIVATE GivenLimitSwitchCombinationsThenStateIsDerived
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbSut.bInLimitSwitch := TRUE;
+fbSut.bOutLimitSwitch := TRUE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.State = E_PnuematicActuatorPositionState.INVALID,
+    Message := 'Both limit switches must give INVALID'
+);
+fbSut.bInLimitSwitch := FALSE;
+fbSut.bOutLimitSwitch := TRUE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.State = E_PnuematicActuatorPositionState.RETRACTED,
+    Message := 'Out limit switch only must give RETRACTED'
+);
+fbSut.bInLimitSwitch := TRUE;
+fbSut.bOutLimitSwitch := FALSE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.State = E_PnuematicActuatorPositionState.INSERTED,
+    Message := 'In limit switch only must give INSERTED'
+);
+fbSut.bInLimitSwitch := FALSE;
+fbSut.bOutLimitSwitch := FALSE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.State = E_PnuematicActuatorPositionState.MOVING,
+    Message := 'Neither limit switch must give MOVING'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenCommandBeforeFirstScanThenItIsCleared" Id="{c9a40515-b5b2-461d-9775-4365cc88f5f1}">
+      <Declaration><![CDATA[(* The first scan clears a command set before it, so no output comes on. *)
+METHOD PRIVATE GivenCommandBeforeFirstScanThenItIsCleared
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbSut.bInsertOK := TRUE;
+fbSut.bRetractOK := TRUE;
+fbSut.InsertCmd := TRUE;
+fbSut();
+AssertFalse(
+    Condition := fbSut.InsertCmd,
+    Message := 'The first scan must clear the insert command'
+);
+AssertFalse(
+    Condition := fbSut.InsertOutput,
+    Message := 'The insert output must stay off'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenRetractCommandThenBusyUntilOutLimitSwitchThenDone" Id="{24435f67-7fa2-4f1f-852d-4ad038db6df0}">
+      <Declaration><![CDATA[(* Busy while the commanded limit switch is not reached, Done once it is. *)
+METHOD PRIVATE GivenRetractCommandThenBusyUntilOutLimitSwitchThenDone
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+// The first scan clears the commands, so scan once before a command is set.
+fbSut();
+fbSut.bInsertOK := TRUE;
+fbSut.bRetractOK := TRUE;
+fbSut.RetractCmd := TRUE;
+fbSut();
+fbSut();
+AssertTrue(
+    Condition := fbSut.Busy,
+    Message := 'Busy must be TRUE while moving'
+);
+AssertFalse(
+    Condition := fbSut.Done,
+    Message := 'Done must be FALSE while moving'
+);
+fbSut.bOutLimitSwitch := TRUE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.Done,
+    Message := 'Done must be TRUE at the out limit switch'
+);
+AssertFalse(
+    Condition := fbSut.Busy,
+    Message := 'Busy must be FALSE at the out limit switch'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenCancelBothWhenBothCommandsThenBothAreCleared" Id="{583170a2-fc3b-40b9-a50d-54e3293dca8f}">
+      <Declaration><![CDATA[(* CANCEL_BOTH: insert and retract set together clear each other and leave the outputs off. *)
+METHOD PRIVATE GivenCancelBothWhenBothCommandsThenBothAreCleared
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+// The first scan clears the commands, so scan once before a command is set.
+fbSut();
+fbSut.bInsertOK := TRUE;
+fbSut.bRetractOK := TRUE;
+fbSut.InsertCmd := TRUE;
+fbSut.RetractCmd := TRUE;
+fbSut();
+AssertFalse(
+    Condition := fbSut.InsertCmd,
+    Message := 'The insert command must be cleared'
+);
+AssertFalse(
+    Condition := fbSut.RetractCmd,
+    Message := 'The retract command must be cleared'
+);
+AssertFalse(
+    Condition := fbSut.InsertOutput OR fbSut.RetractOutput,
+    Message := 'Both outputs must be off'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenCancelBothWhenOppositeOutputWasOnThenNewCommandIsCleared" Id="{687b31f9-e7aa-40b0-80ab-c0aa8b2d33fe}">
+      <Declaration><![CDATA[(* CANCEL_BOTH: a retract command against an insert output still on from the last scan is cleared, so one write cancels the move instead of reversing it. *)
+METHOD PRIVATE GivenCancelBothWhenOppositeOutputWasOnThenNewCommandIsCleared
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+// The first scan clears the commands, so scan once before a command is set.
+fbSut();
+fbSut.bInsertOK := TRUE;
+fbSut.bRetractOK := TRUE;
+fbSut.InsertCmd := TRUE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.InsertOutput,
+    Message := 'The insert output must be on'
+);
+fbSut.InsertCmd := FALSE;
+fbSut.RetractCmd := TRUE;
+fbSut();
+AssertFalse(
+    Condition := fbSut.RetractCmd,
+    Message := 'The retract command must be cleared against the insert output'
+);
+AssertFalse(
+    Condition := fbSut.InsertOutput OR fbSut.RetractOutput,
+    Message := 'Both outputs must be off'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenLatestWinsWhenOppositeCommandRisesThenItReverses" Id="{64a3b792-eb28-4ca6-8248-43116ba79b4c}">
+      <Declaration><![CDATA[(* LATEST_WINS: a rising retract command clears the insert command and drives the retract output. *)
+METHOD PRIVATE GivenLatestWinsWhenOppositeCommandRisesThenItReverses
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbSut.CommandMode := E_PneumaticCommandMode.LATEST_WINS;
+// The first scan clears the commands, so scan once before a command is set.
+fbSut();
+fbSut.bInsertOK := TRUE;
+fbSut.bRetractOK := TRUE;
+fbSut.InsertCmd := TRUE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.InsertOutput,
+    Message := 'The insert output must be on'
+);
+fbSut.RetractCmd := TRUE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.RetractCmd,
+    Message := 'The retract command must win'
+);
+AssertFalse(
+    Condition := fbSut.InsertCmd,
+    Message := 'The insert command must be cleared'
+);
+AssertTrue(
+    Condition := fbSut.RetractOutput,
+    Message := 'The retract output must be on'
+);
+AssertFalse(
+    Condition := fbSut.InsertOutput,
+    Message := 'The insert output must be off'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenLatestWinsWhenBothRiseTogetherThenInsertWins" Id="{8c7d2388-d48e-49c3-8202-2033bea94b7c}">
+      <Declaration><![CDATA[(* LATEST_WINS: both commands rising in the same scan leave the insert command. *)
+METHOD PRIVATE GivenLatestWinsWhenBothRiseTogetherThenInsertWins
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbSut.CommandMode := E_PneumaticCommandMode.LATEST_WINS;
+// The first scan clears the commands, so scan once before a command is set.
+fbSut();
+fbSut.bInsertOK := TRUE;
+fbSut.bRetractOK := TRUE;
+fbSut.InsertCmd := TRUE;
+fbSut.RetractCmd := TRUE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.InsertCmd,
+    Message := 'The insert command must win the tie'
+);
+AssertFalse(
+    Condition := fbSut.RetractCmd,
+    Message := 'The retract command must be cleared'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenNoHoldWhenRestingAtLimitSwitchThenOutputsStayOff" Id="{16938e96-55ea-4f5a-9543-7b4180aafbde}">
+      <Declaration><![CDATA[(* HoldMatchingCommand FALSE (stopper): resting at a limit switch with no command keeps the outputs off, so a single acting stopper inserts after a restart. *)
+METHOD PRIVATE GivenNoHoldWhenRestingAtLimitSwitchThenOutputsStayOff
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+// The first scan clears the commands, so scan once before a command is set.
+fbSut();
+fbSut.bInsertOK := TRUE;
+fbSut.bRetractOK := TRUE;
+fbSut.bOutLimitSwitch := TRUE;
+fbSut();
+fbSut();
+AssertFalse(
+    Condition := fbSut.RetractCmd,
+    Message := 'No command must be raised'
+);
+AssertFalse(
+    Condition := fbSut.RetractOutput,
+    Message := 'The retract output must stay off'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenHoldWhenRestingAtLimitSwitchThenItCommandsThatPosition" Id="{7d809e37-7834-44c5-b498-e6be5cbef581}">
+      <Declaration><![CDATA[(* HoldMatchingCommand TRUE (FB_MPA): resting at the out limit switch with no command raises the retract command and holds the retract output. *)
+METHOD PRIVATE GivenHoldWhenRestingAtLimitSwitchThenItCommandsThatPosition
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbSut.HoldMatchingCommand := TRUE;
+// The first scan clears the commands, so scan once before a command is set.
+fbSut();
+fbSut.bInsertOK := TRUE;
+fbSut.bRetractOK := TRUE;
+fbSut.bOutLimitSwitch := TRUE;
+fbSut();
+fbSut();
+AssertTrue(
+    Condition := fbSut.RetractCmd,
+    Message := 'The retract command must be raised'
+);
+AssertTrue(
+    Condition := fbSut.RetractOutput,
+    Message := 'The retract output must be on'
+);
+AssertFalse(
+    Condition := fbSut.InsertCmd,
+    Message := 'The insert command must stay clear'
+);
+AssertTrue(
+    Condition := fbSut.Done,
+    Message := 'Done must be TRUE'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenAnyLimitRuleThenMpsOkAtEitherEnd" Id="{48a993b3-cd53-4ef8-9f3b-fdf0b6a2d15a}">
+      <Declaration><![CDATA[(* AT_ANY_LIMIT: MPS OK when RETRACTED or INSERTED whatever was commanded, and not when MOVING or INVALID. *)
+METHOD PRIVATE GivenAnyLimitRuleThenMpsOkAtEitherEnd
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+// The first scan clears the commands, so scan once before a command is set.
+fbSut();
+fbSut.InsertCmd := TRUE;
+fbSut.bOutLimitSwitch := TRUE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.MpsOk,
+    Message := 'Retracted with an insert command must be MPS OK'
+);
+fbSut.bOutLimitSwitch := FALSE;
+fbSut();
+AssertFalse(
+    Condition := fbSut.MpsOk,
+    Message := 'Moving must not be MPS OK'
+);
+fbSut.bInLimitSwitch := TRUE;
+fbSut.bOutLimitSwitch := TRUE;
+fbSut();
+AssertFalse(
+    Condition := fbSut.MpsOk,
+    Message := 'Invalid must not be MPS OK'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenCommandedLimitRuleThenMpsOkOnlyAtCommandedEnd" Id="{7e5b6fff-73cb-4e31-92ea-7cc345c2b074}">
+      <Declaration><![CDATA[(* AT_COMMANDED_LIMIT: MPS OK only when the commanded direction is at its limit switch. With both switches active and a retract command it stays OK, as deployed. *)
+METHOD PRIVATE GivenCommandedLimitRuleThenMpsOkOnlyAtCommandedEnd
+VAR
+    fbSut : FB_PneumaticCore;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+fbSut.MpsRule := E_PneumaticMpsRule.AT_COMMANDED_LIMIT;
+// The first scan clears the commands, so scan once before a command is set.
+fbSut();
+fbSut.InsertCmd := TRUE;
+fbSut.bOutLimitSwitch := TRUE;
+fbSut();
+AssertFalse(
+    Condition := fbSut.MpsOk,
+    Message := 'Retracted with an insert command must not be MPS OK'
+);
+fbSut.InsertCmd := FALSE;
+fbSut.RetractCmd := TRUE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.MpsOk,
+    Message := 'Retracted with a retract command must be MPS OK'
+);
+fbSut.bInLimitSwitch := TRUE;
+fbSut();
+AssertTrue(
+    Condition := fbSut.MpsOk,
+    Message := 'Both switches with a retract command stay MPS OK, as deployed'
+);
+fbSut.bInLimitSwitch := FALSE;
+fbSut.bOutLimitSwitch := FALSE;
+fbSut();
+AssertFalse(
+    Condition := fbSut.MpsOk,
+    Message := 'Moving must not be MPS OK'
+);
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenDropWhenSeatedThenOutputDropsAfterSeatDuration" Id="{8b259f2d-93cf-4d61-a388-78c7725477f7}">
+      <Declaration><![CDATA[(* With bDropWhenSeated the output drops once its limit switch has been active for SeatDuration (double acting); without it the output stays on. *)
+METHOD PRIVATE GivenDropWhenSeatedThenOutputDropsAfterSeatDuration
+VAR_INST
+    nStep : INT;
+    fbWait : TON;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+CASE nStep OF
+    0:
+        fbSutSeatDrop.SeatDuration := T#20MS;
+        fbSutSeatDrop.bDropWhenSeated := TRUE;
+        fbSutSeatHold.SeatDuration := T#20MS;
+        fbSutSeatHold.bDropWhenSeated := FALSE;
+        nStep := 1;
+    1:
+        fbSutSeatDrop.bInsertOK := TRUE;
+        fbSutSeatDrop.bInLimitSwitch := TRUE;
+        fbSutSeatDrop.InsertCmd := TRUE;
+        fbSutSeatHold.bInsertOK := TRUE;
+        fbSutSeatHold.bInLimitSwitch := TRUE;
+        fbSutSeatHold.InsertCmd := TRUE;
+        nStep := 2;
+    2:
+        IF fbWait.Q THEN
+            AssertFalse(
+                Condition := fbSutSeatDrop.InsertOutput,
+                Message := 'bDropWhenSeated must drop the output after the seat time'
+            );
+            AssertTrue(
+                Condition := fbSutSeatHold.InsertOutput,
+                Message := 'Without bDropWhenSeated the output must stay on'
+            );
+            AssertTrue(
+                Condition := fbSutSeatDrop.InsertCmd,
+                Message := 'Dropping the output must keep the command'
+            );
+            nStep := 3;
+        END_IF
+END_CASE
+fbSutSeatDrop();
+fbSutSeatHold();
+fbWait(
+    IN := nStep >= 2,
+    PT := T#200MS
+);
+IF nStep = 3 THEN
+    TEST_FINISHED();
+END_IF]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="GivenOutputOnWithoutLimitSwitchThenTimeoutIsReported" Id="{857cedba-c50e-44b0-8f8d-bb50c534fa4e}">
+      <Declaration><![CDATA[(* An output on without its limit switch times out, and reaching the switch ends the report. A held output keeps its timer elapsed, so a later dropout of the switch reports a timeout in the same scan, as deployed. *)
+METHOD PRIVATE GivenOutputOnWithoutLimitSwitchThenTimeoutIsReported
+VAR_INST
+    nStep : INT;
+    fbWait : TON;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST(__POUNAME());
+CASE nStep OF
+    0:
+        fbSutTimeout.TimeoutDuration := T#20MS;
+        fbSutTimeout.bInsertOK := TRUE;
+        // The first scan clears the commands, so scan once before a command is set.
+        fbSutTimeout();
+        nStep := 1;
+    1:
+        fbSutTimeout.InsertCmd := TRUE;
+        nStep := 2;
+    2:
+        IF fbWait.Q THEN
+            AssertTrue(
+                Condition := fbSutTimeout.InsertTimedOut,
+                Message := 'Insert output without its limit switch must time out'
+            );
+            AssertTrue(
+                Condition := fbSutTimeout.InsertTimeoutElapsed,
+                Message := 'The insert timer must have elapsed'
+            );
+            AssertFalse(
+                Condition := fbSutTimeout.RetractTimedOut,
+                Message := 'The retract output is off and must not time out'
+            );
+            fbSutTimeout.bInLimitSwitch := TRUE;
+            nStep := 3;
+        END_IF
+    3:
+        AssertFalse(
+            Condition := fbSutTimeout.InsertTimedOut,
+            Message := 'Reaching the limit switch must end the timeout report'
+        );
+        AssertTrue(
+            Condition := fbSutTimeout.InsertOutput,
+            Message := 'The held insert output must stay on'
+        );
+        // Kept as deployed: the timer runs on the held output, so a dropout reports a timeout at once.
+        fbSutTimeout.bInLimitSwitch := FALSE;
+        nStep := 4;
+    4:
+        AssertTrue(
+            Condition := fbSutTimeout.InsertTimedOut,
+            Message := 'A limit switch dropout on a held output must report a timeout at once'
+        );
+        nStep := 5;
+END_CASE
+IF nStep >= 2 AND nStep < 5 THEN
+    fbSutTimeout();
+END_IF
+fbWait(
+    IN := nStep = 2,
+    PT := T#200MS
+);
+IF nStep = 5 THEN
+    TEST_FINISHED();
+END_IF]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

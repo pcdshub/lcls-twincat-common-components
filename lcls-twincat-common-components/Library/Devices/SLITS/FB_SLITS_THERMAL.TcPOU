@@ -1,0 +1,96 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_SLITS_THERMAL" Id="{8a4b8a53-4e73-45c2-b1f8-330181dd7db6}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Thermal variant of FB_SLITS. Adds 8 RTDs, two per blade, and a flow switch.
+   The RTDs only report temperature, connection and error (TEMP, CONN, ERR); they
+   never trip the beam. That is the behaviour of every deployed slit, whose RTDs
+   are LCLS General FB_TempSensor. A temperature trip is a separate, later
+   feature. Request handling and motion are inherited from FB_SLITS: the body
+   calls SUPER^() and then ticks the RTDs and the flow switch. FB_SLITS_POWER
+   extends this FB with the PMPS arbiter aperture handshake. Instance names and
+   PV names match the deployed copies, so the RTD and flow switch I/O links keep
+   their symbol paths. *)
+{attribute 'analysis' := '-33'}
+{attribute 'call_after_init'}
+FUNCTION_BLOCK FB_SLITS_THERMAL EXTENDS FB_SLITS
+
+VAR
+    {attribute 'pytmc' := 'pv: FSW'}
+    fbFlowSwitch : FB_XTES_Flowswitch;
+
+    {attribute 'pytmc' := 'pv: TOP:RTD:01'}
+    RTD_TOP_1 : FB_CC_TempSensorNoFFO;
+    {attribute 'pytmc' := 'pv: TOP:RTD:02'}
+    RTD_TOP_2 : FB_CC_TempSensorNoFFO;
+    {attribute 'pytmc' := 'pv: BOTTOM:RTD:01'}
+    RTD_Bottom_1 : FB_CC_TempSensorNoFFO;
+    {attribute 'pytmc' := 'pv: BOTTOM:RTD:02'}
+    RTD_Bottom_2 : FB_CC_TempSensorNoFFO;
+    {attribute 'pytmc' := 'pv: NORTH:RTD:01'}
+    RTD_North_1 : FB_CC_TempSensorNoFFO;
+    {attribute 'pytmc' := 'pv: NORTH:RTD:02'}
+    RTD_North_2 : FB_CC_TempSensorNoFFO;
+    {attribute 'pytmc' := 'pv: SOUTH:RTD:01'}
+    RTD_South_1 : FB_CC_TempSensorNoFFO;
+    {attribute 'pytmc' := 'pv: SOUTH:RTD:02'}
+    RTD_South_2 : FB_CC_TempSensorNoFFO;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[// Parent body: target calculation and blade motion.
+SUPER^();
+
+RTD_TOP_1();
+RTD_TOP_2();
+RTD_Bottom_1();
+RTD_Bottom_2();
+RTD_North_1();
+RTD_North_2();
+RTD_South_1();
+RTD_South_2();
+fbFlowSwitch();
+]]></ST>
+    </Implementation>
+    <Method Name="CallAfterInitTHERMAL" Id="{721939b4-d6d0-4c57-b0c1-079fd562bdec}">
+      <Declaration><![CDATA[METHOD CallAfterInitTHERMAL
+VAR_INPUT
+    aiMotionStage : REFERENCE TO ARRAY[1..4] OF I_MotionStage;
+    fbFFHWO       : REFERENCE TO FB_HardwareFFOutput;
+    sDeviceName   : STRING;
+    bBridgeOK     : REFERENCE TO BOOL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[SUPER^.CallAfterInitSLITS(
+    aiMotionStage := aiMotionStage,
+    fbFFHWO       := fbFFHWO,
+    sDeviceName   := sDeviceName,
+    bBridgeOK     := bBridgeOK
+);
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="FB_Init" Id="{d76cfe43-4f21-4fd6-abc2-f831774ed068}">
+      <Declaration><![CDATA[{attribute 'analysis' := '-33'}
+METHOD FB_Init : BOOL
+VAR_INPUT
+    bInitRetains  : BOOL;
+    bInCopyCode   : BOOL;
+    aiMotionStage : REFERENCE TO ARRAY[1..4] OF I_MotionStage;
+    fbFFHWO       : REFERENCE TO FB_HardwareFFOutput;
+    sDeviceName   : STRING;
+    bBridgeOK     : REFERENCE TO BOOL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^.CallAfterInitTHERMAL(
+    aiMotionStage := aiMotionStage,
+    fbFFHWO       := fbFFHWO,
+    sDeviceName   := sDeviceName,
+    bBridgeOK     := bBridgeOK
+);
+]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

@@ -1,0 +1,135 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <Itf Name="I_PneumaticCore" Id="{ffa8e96f-fadc-4004-a845-6738863ddf56}">
+    <Declaration><![CDATA[(*
+    The logic of a pneumatic actuator that FB_PneumaticActuator and FB_MPA share: position state,
+    Done, Busy, MPS OK, command arbitration, outputs and timeouts, with the settings that select the
+    behaviour of each block.
+*)
+INTERFACE I_PneumaticCore
+]]></Declaration>
+    <Property Name="State" Id="{05fc219d-f37b-4cfd-98a7-0424a2548a3d}">
+      <Declaration><![CDATA[PROPERTY State : E_PnuematicActuatorPositionState]]></Declaration>
+      <Get Name="Get" Id="{6e1f9b34-27a8-4d5c-b0e3-8a7c2d9f1b46}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="Done" Id="{d4776154-3c63-454b-80fc-15c25d9f47b2}">
+      <Declaration><![CDATA[PROPERTY Done : BOOL]]></Declaration>
+      <Get Name="Get" Id="{5f933f63-73a2-479a-bf74-4061beba0a97}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="Busy" Id="{f39b9bb7-3adf-41b0-acea-44668c24b531}">
+      <Declaration><![CDATA[PROPERTY Busy : BOOL]]></Declaration>
+      <Get Name="Get" Id="{90aea480-7ba8-4425-9658-221f83ec4853}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="MpsOk" Id="{022733d3-2112-4f7f-ad62-c3da254f9271}">
+      <Declaration><![CDATA[PROPERTY MpsOk : BOOL]]></Declaration>
+      <Get Name="Get" Id="{5558efe4-1ca9-431a-afc3-6996994d15b8}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="InsertOutput" Id="{c4cb492d-0d83-41e5-b6a5-54e64bee48b4}">
+      <Declaration><![CDATA[PROPERTY InsertOutput : BOOL]]></Declaration>
+      <Get Name="Get" Id="{a47b4c39-40f8-4240-a510-e54845f997f2}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="RetractOutput" Id="{11a1b75c-3d02-49c1-b318-68c3ad9f56e7}">
+      <Declaration><![CDATA[PROPERTY RetractOutput : BOOL]]></Declaration>
+      <Get Name="Get" Id="{2f06f4a6-d2f7-4939-8a64-238332cedb79}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="InsertTimedOut" Id="{c8e41a07-6d2b-4f93-a5b0-3e97d1f60c28}">
+      <Declaration><![CDATA[PROPERTY InsertTimedOut : BOOL]]></Declaration>
+      <Get Name="Get" Id="{51f0b9d3-7a84-4c6e-b2d5-0e8a3c971f46}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="RetractTimedOut" Id="{2f6d83b1-94e0-4a7c-8d15-b7c3e0a92f64}">
+      <Declaration><![CDATA[PROPERTY RetractTimedOut : BOOL]]></Declaration>
+      <Get Name="Get" Id="{9b04e7c5-1d38-4f2a-a6c9-84e1f5b03d72}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="InsertTimeoutElapsed" Id="{5941fd68-877e-4429-bc96-49fae16c8b15}">
+      <Declaration><![CDATA[PROPERTY InsertTimeoutElapsed : BOOL]]></Declaration>
+      <Get Name="Get" Id="{82cadbff-b216-4255-a475-ece2e199a942}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="RetractTimeoutElapsed" Id="{a5ee096b-328a-4318-9ae0-00a4c6ca1216}">
+      <Declaration><![CDATA[PROPERTY RetractTimeoutElapsed : BOOL]]></Declaration>
+      <Get Name="Get" Id="{94d624cb-6114-44e3-99ac-1ca3de2e759e}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+    </Property>
+    <Property Name="InsertCmd" Id="{302f73ff-b47d-4b77-958e-f06951d3eff7}">
+      <Declaration><![CDATA[PROPERTY InsertCmd : BOOL]]></Declaration>
+      <Get Name="Get" Id="{f799bc05-db92-4164-b1f2-63608ff404e5}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+      <Set Name="Set" Id="{59a64abb-95ad-44d9-9c58-0dd426b8b9f4}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Set>
+    </Property>
+    <Property Name="RetractCmd" Id="{5accfa21-0b89-4043-84a1-94d9a09fcf86}">
+      <Declaration><![CDATA[PROPERTY RetractCmd : BOOL]]></Declaration>
+      <Get Name="Get" Id="{32712361-2641-4b41-be54-c07bd3c97be8}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+      <Set Name="Set" Id="{89c6f10d-4bf7-412e-bd2f-47ab233046ca}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Set>
+    </Property>
+    <Property Name="CommandMode" Id="{dab092df-b3d9-4598-8ddd-b96b84f39fef}">
+      <Declaration><![CDATA[PROPERTY CommandMode : E_PneumaticCommandMode]]></Declaration>
+      <Get Name="Get" Id="{4be5ca57-ebb3-4a92-89c6-be89e2713115}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+      <Set Name="Set" Id="{5c22a4bd-fa30-4049-ad67-d9f0f89b5ac7}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Set>
+    </Property>
+    <Property Name="HoldMatchingCommand" Id="{6f14cdbf-ec7b-4d74-bf8d-820e00c875d5}">
+      <Declaration><![CDATA[PROPERTY HoldMatchingCommand : BOOL]]></Declaration>
+      <Get Name="Get" Id="{76471fcc-2c1e-4aab-af73-1f9bb92fd7e1}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+      <Set Name="Set" Id="{5a61f32b-d3ff-4a3b-a51a-71f58788f7b3}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Set>
+    </Property>
+    <Property Name="MpsRule" Id="{c27272c1-a42d-45e3-bab7-b6f2b85584e0}">
+      <Declaration><![CDATA[PROPERTY MpsRule : E_PneumaticMpsRule]]></Declaration>
+      <Get Name="Get" Id="{ac69a98e-5e7a-4d1b-b000-942fdadf7fde}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+      <Set Name="Set" Id="{31e7eda5-0daa-4d9c-b6df-6b761a1f3d68}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Set>
+    </Property>
+    <Property Name="TimeoutDuration" Id="{efde8ba7-1fe7-479e-ac16-247fa22e86dc}">
+      <Declaration><![CDATA[PROPERTY TimeoutDuration : TIME]]></Declaration>
+      <Get Name="Get" Id="{6d5edc9f-2827-4422-a012-d952b80be85c}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+      <Set Name="Set" Id="{05e95b33-2cda-4536-96ac-fa02e10d8a39}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Set>
+    </Property>
+    <Property Name="SeatDuration" Id="{2d21f11a-0aa9-4a10-8fdb-91a9803bc6fa}">
+      <Declaration><![CDATA[PROPERTY SeatDuration : TIME]]></Declaration>
+      <Get Name="Get" Id="{f8a6a8b8-5e8c-4886-813b-2f69a596fe2d}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Get>
+      <Set Name="Set" Id="{0af732f7-a44c-45d5-83d9-507e445aca06}">
+        <Declaration><![CDATA[]]></Declaration>
+      </Set>
+    </Property>
+  </Itf>
+</TcPlcObject>
