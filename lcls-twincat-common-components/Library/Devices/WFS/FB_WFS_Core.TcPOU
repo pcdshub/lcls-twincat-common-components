@@ -23,8 +23,11 @@
        the per-state sName and fDelta;
      - an FB_Init that repeats the inputs below and binds eEnumSetRef and
        eEnumGetRef to the enum variables, and a CallAfterInit that calls the
-       configurators. The base CallAfterInit runs on its own through the
-       call_after_init attribute.
+       configurators;
+     - a re-wire method (CallAfterInitXxx), called by FB_Init, that ends in
+       SUPER^.CallAfterInitCore().
+   A derived CallAfterInit overrides this FB's, so wiring added to this FB's
+   CallAfterInit never runs for a derived device. Add it to CallAfterInitCore.
    FB_WFS is the library derived type (E_WFS_States).
 *)
 {attribute 'call_after_init'}
