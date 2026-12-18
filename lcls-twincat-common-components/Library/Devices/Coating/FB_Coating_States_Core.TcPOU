@@ -16,8 +16,11 @@
        the per-state sName and fDelta;
      - an FB_Init that repeats the inputs below and binds eEnumSetRef and
        eEnumGetRef to the enum variables, and a CallAfterInit that calls the
-       configurators. The base CallAfterInit runs on its own through the
-       call_after_init attribute.
+       configurators;
+     - a re-wire method (CallAfterInitXxx), called by FB_Init, that ends in
+       SUPER^.CallAfterInitCore().
+   A derived CallAfterInit overrides this FB's, so wiring added to this FB's
+   CallAfterInit never runs for a derived device. Add it to CallAfterInitCore.
    The library derived types are FB_Coating_States_Si_B4C (E_Si_B4C_CoatingStates)
    and FB_Coating_States_B4C_Rh (E_B4C_Rh_CoatingStates). A mirror with another
    pair (rixs MR1K1, B4C/OUT) derives its own type in its project.
