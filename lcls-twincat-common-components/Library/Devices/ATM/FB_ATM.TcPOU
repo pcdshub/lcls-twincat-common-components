@@ -50,8 +50,10 @@ END_VAR]]></Declaration>
       <ST><![CDATA[SUPER^();]]></ST>
     </Implementation>
     <Method Name="CallAfterInit" Id="{2f5a266d-a319-48e1-b797-55a7489c8359}">
-      <Declaration><![CDATA[(* Auto-fired after FB_Init, together with the base CallAfterInit. Binds the
-   state bridge to this FB's enum variables and initializes the states. *)
+      <Declaration><![CDATA[(* Auto-fired after FB_Init. Overrides the base CallAfterInit, which therefore
+   does not run for this FB; CallAfterInitATM, called by FB_Init, does the core
+   wiring. Binds the state bridge to this FB's enum variables and initializes
+   the states. *)
 {attribute 'call_after_init'}
 METHOD CallAfterInit
 ]]></Declaration>
