@@ -10,7 +10,7 @@
    CallAfterInitXPIM from its own CallAfterInit.
 
    The lens stages belong to the caller, which declares and ticks them. This FB
-   only drives their limits, lock and homing settings each cycle (see
+   drives their limits and lock each cycle and sets their homing once (see
    UpdateLens), through setters that leave the operator's bUserEnable alone. The Y stage settings (enable mode, the forced backward limit, since
    the Y stage has no bottom switch) belong to the caller as for every ND
    device.
@@ -133,7 +133,9 @@ UpdateLens();]]></ST>
    stage. SetLimits also writes the home sensor, so it gets the value the stage
    already holds: a linked home switch (kfe IM1K0, IM1K4) keeps reporting its
    state, as in CC 3.3.0, and an unlinked one stays FALSE. The lens homes on its
-   low limit either way. *)
+   low limit by default. The enable mode, home mode and home position are set on
+   the first call only, so an EPICS edit of them sticks (for example ABSOLUTE_SET
+   to home a lens in place while it sits on its end switch). *)
 METHOD PRIVATE ApplyLensSettings
 VAR_INPUT
     iStage   : I_MotionStage;
@@ -145,13 +147,12 @@ VAR_INPUT
     bLock    : BOOL;
     // Text a move request shows while the lens is locked.
     sLockMsg : STRING(255);
-    // TRUE on the first call, to set the enable mode once.
+    // TRUE on the first call, to set the enable mode, home mode and home position once.
     bInitial : BOOL;
 END_VAR
 VAR
-    bHome     : BOOL;
-    eHomeMode : E_EpicsHomeCmd;
-    stCmd     : REFERENCE TO ST_MotionCommand;
+    bHome : BOOL;
+    stCmd : REFERENCE TO ST_MotionCommand;
 END_VAR
 ]]></Declaration>
       <Implementation>
@@ -161,6 +162,11 @@ END_IF
 
 IF bInitial THEN
     iStage.EnableMode := E_StageEnableMode.DURING_MOTION;
+    iStage.HomeMode   := E_EpicsHomeCmd.LOW_LIMIT;
+    stCmd REF= iStage.MotionCmd;
+    IF __ISVALIDREF(stCmd) THEN
+        stCmd.fHomePosition := 0;
+    END_IF
 END_IF
 
 bHome := iStage.HomeLimit;
@@ -176,16 +182,6 @@ iStage.SetMoveLock(
     Locked  := bLock,
     Message := sLockMsg
 );
-
-eHomeMode := iStage.HomeMode;
-IF eHomeMode <> E_EpicsHomeCmd.LOW_LIMIT THEN
-    iStage.HomeMode := E_EpicsHomeCmd.LOW_LIMIT;
-END_IF
-
-stCmd REF= iStage.MotionCmd;
-IF __ISVALIDREF(stCmd) THEN
-    stCmd.fHomePosition := 0;
-END_IF
 ]]></ST>
       </Implementation>
     </Method>
@@ -353,8 +349,9 @@ afbStateDefaults[4].CallAfterInit(
     <Method Name="UpdateLens" Id="{d1bffc93-787f-40ac-8f31-9575be8ca18f}">
       <Declaration><![CDATA[(* Drives the zoom and focus stages: inverted normally-open limits,
    hardware enable on, homing to the low limit at position 0, and enable mode DURING_MOTION.
-   The 3.12 block re-applied the limits, the enable, the home mode and the home position every scan, so an
-   EPICS edit of the home settings did not stick; this does the same. It set the enable mode once, and so does this.
+   The limits, the hardware enable and the lock are applied every scan. The enable mode, the home mode and
+   the home position are set once, at the first call, so an EPICS edit of the home settings sticks. The
+   3.12 block re-applied the home mode and home position every scan, which undid such an edit.
 
    A locked lens keeps its power off, and a move request on it fails with
    'Zoom lens is locked!' or 'Focus lens is locked!', latched until a reset,

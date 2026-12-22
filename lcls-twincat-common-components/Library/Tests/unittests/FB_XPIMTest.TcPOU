@@ -116,13 +116,14 @@ IF bFirstScan THEN
         UserEnable     := TRUE,
         HardwareEnable := TRUE
     );
+    // NONE, so TestLens can see that FB_XPIM sets LOW_LIMIT at its first call.
     fbZoom.SetModeEnableLimits(
         LimBackward    := TRUE,
         LimForward     := TRUE,
         HomeEnable     := FALSE,
         BrakeMode      := E_StageBrakeMode.IF_ENABLED,
         EnableMode     := E_StageEnableMode.DURING_MOTION,
-        HomeMode       := E_EpicsHomeCmd.LOW_LIMIT,
+        HomeMode       := E_EpicsHomeCmd.NONE,
         UserEnable     := TRUE,
         HardwareEnable := TRUE
     );
@@ -233,11 +234,12 @@ END_IF
     <Method Name="TestLens" Id="{3e3f82dc-435b-41f7-bf45-09fb463b1d7b}">
       <Declaration><![CDATA[(*
     Lens settings that FB_XPIM drives on the caller's zoom and focus stages.
-    Step 0 makes the edits an operator could make (home mode NONE, home
-    position 5), closes the normally-open zoom forward switch and sets the zoom
-    home input, as a linked home switch would. Step 1 expects the device to
-    restore LOW_LIMIT and 0, the zoom stage to report its forward limit hit and
-    the home input to stay set. Step 2 opens the switch and locks the focus; it
+    Step 0 expects the LOW_LIMIT home mode set at the first call, then makes
+    the edits an operator could make (home mode ABSOLUTE_SET, home position 5),
+    closes the normally-open zoom forward switch and sets the zoom home input,
+    as a linked home switch would. Step 1 expects the edits to stick, the zoom
+    stage to report its forward limit hit and the home input to stay set, then
+    puts LOW_LIMIT and 0 back. Step 2 opens the switch and locks the focus; it
     expects the zoom forward limit clear and no error on the focus stage, then
     requests a focus move. Step 3 expects the move refused with MOVE_LOCKED and
     'Focus lens is locked!'. 30 s watchdog.
@@ -269,23 +271,37 @@ eZoomHomeMode := fbZoom.HomeMode;
 
 CASE nTestStep OF
     0:
-        fbZoom.HomeMode         := E_EpicsHomeCmd.NONE;
+        AssertTrue(
+            Condition := eZoomHomeMode = E_EpicsHomeCmd.LOW_LIMIT,
+            Message   := 'TestXPIMLens: the lens home mode is LOW_LIMIT after the first call'
+        );
+        fbZoom.HomeMode         := E_EpicsHomeCmd.ABSOLUTE_SET;
         stZoomCmd.fHomePosition := 5;
         fbXPIM.bZoomEndFwd      := TRUE;
         fbZoom.HomeLimit        := TRUE;
         nTestStep := 1;
     1:
-        IF eZoomHomeMode = E_EpicsHomeCmd.LOW_LIMIT
-           AND stZoomCmd.fHomePosition = 0
-           AND NOT stZoomStatus.bForwardEnabled
+        IF NOT stZoomStatus.bForwardEnabled
            AND stZoomStatus.bBackwardEnabled THEN
+            AssertTrue(
+                Condition := eZoomHomeMode = E_EpicsHomeCmd.ABSOLUTE_SET,
+                Message   := 'TestXPIMLens: an EPICS edit of the lens home mode sticks'
+            );
+            AssertEquals_LREAL(
+                Expected  := 5,
+                Actual    := stZoomCmd.fHomePosition,
+                Delta     := 0,
+                Message   := 'TestXPIMLens: an EPICS edit of the lens home position sticks'
+            );
             AssertTrue(
                 Condition := fbZoom.HomeLimit,
                 Message   := 'TestXPIMLens: a linked lens home switch passes through'
             );
-            fbZoom.HomeLimit   := FALSE;
-            fbXPIM.bZoomEndFwd := FALSE;
-            fbXPIM.bFocusLock  := TRUE;
+            fbZoom.HomeMode         := E_EpicsHomeCmd.LOW_LIMIT;
+            stZoomCmd.fHomePosition := 0;
+            fbZoom.HomeLimit        := FALSE;
+            fbXPIM.bZoomEndFwd      := FALSE;
+            fbXPIM.bFocusLock       := TRUE;
             nTestStep := 2;
         END_IF
     2:
